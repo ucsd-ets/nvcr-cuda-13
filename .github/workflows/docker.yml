@@ -1,7 +1,11 @@
 name: Build notebook
+# Build and publish only when a tag is pushed (e.g. 20261217v1); the image
+# is tagged with the git tag's name.
 on:
   push:
- 
+    tags:
+      - '*'
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}

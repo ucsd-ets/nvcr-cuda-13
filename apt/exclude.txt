@@ -1,0 +1,3 @@
+# Upstream packages NOT to install in this image. One per line; "#" starts a
+# comment. Use this when something upstream installs conflicts with the NVIDIA
+# base image. The build log warns about entries upstream no longer installs.

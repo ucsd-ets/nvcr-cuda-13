@@ -1,0 +1,8 @@
+# Packages this image installs in addition to the ones read from upstream
+# (ucsd-ets/datahub-docker-stack). One per line; "#" starts a comment.
+#
+# Upstream gets these from its jupyter/docker-stacks base image, which this
+# image doesn't use, or needs them for a step the Dockerfile mirrors.
+locales      # en_US.UTF-8 locale, as in jupyter/docker-stacks
+tzdata       # time zone data, as in jupyter/docker-stacks
+libncurses6  # target of the libncurses.so.5 link scipy-ml-notebook makes for Stata 17
