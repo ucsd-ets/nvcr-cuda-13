@@ -52,7 +52,8 @@ Not followed automatically:
 ## Releasing
 
 GitHub Actions ([`.github/workflows/docker.yml`](.github/workflows/docker.yml))
-builds and pushes to ghcr.io only when a tag is pushed:
+builds and pushes to ghcr.io only when a tag is pushed. The tag decides which
+commit gets built, so tag the commit you mean (normally `main` after merging):
 
 ```bash
 git tag 20261217v1
@@ -62,7 +63,8 @@ git tag 20261217v1
 git push origin 20261217v1
 ```
 
-That publishes `ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1`.
+That publishes `ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1`, and also moves
+`latest` to that image: every tag build does.
 
 Every build re-reads upstream and re-resolves apt and Python packages, so
 rebuilding the same commit later can produce a different image. To point a
