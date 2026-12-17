@@ -8,6 +8,7 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 | CUDA 13.3.1 toolkit (nvcc), cuDNN 9.24, NCCL 2.30.7, TensorRT 11.1, Nsight, OpenMPI/UCX/rdma-core | NVIDIA's [CUDA Deep Learning](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda-dl-base) base image, `nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04` ([release notes](https://docs.nvidia.com/deeplearning/frameworks/cuda-dl-release-notes/rel-26-07.html)) |
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users); Jupyter versions taken from upstream |
+| PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 in the default kernel | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
 
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
 an `en_US.UTF-8` locale and ships upstream's Jupyter server settings and
@@ -48,6 +49,9 @@ Not followed automatically:
 - The few OS tweaks upstream makes outside `apt-get` (screen permissions,
   `libncurses.so.5` links), which are mirrored by hand in the Dockerfile. The
   build log lists upstream's non-apt commands so changes there are visible.
+- Upstream `scipy-ml-notebook`'s framework pins (PyTorch, TensorFlow), which
+  target CUDA 12. This image's PyTorch version is set by the NVIDIA base; see
+  below.
 
 ## Releasing
 
@@ -116,10 +120,27 @@ Pick "Python (myproject)" from the JupyterLab launcher or the kernel menu.
 `uv pip install` outside a venv stops with "No virtual environment found",
 which is expected.
 
-PyTorch, TensorFlow and other frameworks installed with pip bring their own
-CUDA, cuDNN and NCCL as `nvidia-*` wheels (several GB per venv) and don't use
-the image's copies. The image's NVIDIA libraries are what `nvcc`, CUDA
-extensions and anything else compiled in the container link against.
+Venvs in your home directory survive restarts and image updates, as long as
+the image stays on Python 3.13. Packages can't be shared with the image, so a
+venv holds its own copy of everything installed into it. uv hardlinks those
+files from its cache (`~/.cache/uv`), so a second venv with the same packages
+takes almost no extra space.
+
+### PyTorch
+
+The default "Python 3 (ipykernel)" kernel already has PyTorch 2.14.1,
+torchvision 0.29.1 and torchaudio 2.11.1, so you only need a venv for other
+packages. If your venv needs PyTorch, ask for the image's versions to reuse
+its NVIDIA libraries: a venv then costs about 2.2 GB of your home directory
+instead of about 5.4 GB.
+
+```bash
+uv pip install torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.1
+```
+
+Any other PyTorch version also works, but brings its own CUDA, cuDNN and NCCL
+as `nvidia-*` wheels. TensorFlow, JAX and other frameworks installed with pip
+do the same.
 
 ## Requirements and caveats
 
@@ -131,7 +152,9 @@ extensions and anything else compiled in the container link against.
   automatically enables the bundled forward-compatibility libraries when the
   host driver is older. NVIDIA's startup banner warns when the driver is too
   old.
-- **Size:** about 18 GB unpacked.
+- **Size:** about 21.6 GB unpacked, of which PyTorch is about 3.4 GB.
+- **PyTorch on GPUs** hasn't been tested yet; the build environment has no
+  GPU. Before relying on it, run a multi-GPU NCCL job on a DSMLP node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
 
@@ -143,11 +166,40 @@ extensions and anything else compiled in the container link against.
 - **uv:** `UV_VERSION`. The build uses uv's preview `python install --default`;
   recheck it when bumping.
 - **Python:** `PYTHON_VERSION`; see above before changing the minor version.
-- **Tests** for the upstream reader:
+- **PyTorch:** `TORCH_VERSION`, `TORCHVISION_VERSION`, `TORCHAUDIO_VERSION`.
+  They move together with `BASE_IMAGE`; see below.
+- **Tests** for the scripts:
 
   ```bash
   python3 -m unittest discover -s scripts
   ```
+
+### How PyTorch uses NVIDIA's libraries
+
+PyTorch's pip wheels depend on `nvidia-*` and `cuda-toolkit` packages that
+carry their own copies of CUDA, cuDNN and NCCL (about 3.3 GB). torch 2.14.x
+pins exactly the cuDNN (9.24.0.43) and NCCL (2.30.7) in this base image, so
+the build installs torch without those packages and runs
+[`scripts/make_system_stubs.py`](scripts/make_system_stubs.py). It writes one
+metadata-only placeholder wheel per pinned package, e.g.
+`nvidia-nccl-cu13==2.30.7+system`. That satisfies pip and uv
+(`uv pip check` passes), and torch finds the base image's libraries through
+the normal library search. Before writing anything, the script checks that
+each library loads and that cuDNN, NCCL, the CUDA runtime and cuBLAS are at
+least the versions torch pins.
+
+The placeholders stay in `/usr/local/share/datahub/wheels`, and the image sets
+`UV_FIND_LINKS` to that folder. When a user's venv asks for the same torch
+version, uv picks the placeholders: their `+system` versions sort above
+PyPI's. Any other torch version doesn't match them and gets the regular
+wheels. Plain `pip` doesn't read `UV_FIND_LINKS`.
+
+When bumping `BASE_IMAGE`, pick the torch release whose `nvidia-cudnn-cu13`
+and `nvidia-nccl-cu13` pins match the new base. The pins are listed on PyPI,
+for example `https://pypi.org/pypi/torch/2.14.1/json` under `requires_dist`.
+If torch pins newer libraries than the base has, the build stops with the
+mismatch. torchaudio has had no release since 2.11.1, which accepts any
+torch from 2.11 on.
 
 See [additional-information.md](additional-information.md) for general
 Dockerfile tips.
