@@ -116,12 +116,14 @@ environment, since JupyterLab extensions can't be added from a venv:
 - **Nsight**
   ([jupyterlab-nvidia-nsight](https://pypi.org/project/jupyterlab-nvidia-nsight/)):
   profile notebook cells with the image's Nsight Systems (`nsys`) or Nsight
-  Compute (`ncu`). In a notebook, open the NVIDIA icon in the toolbar and
-  choose "Profiling with Nsight Systems..." (or Compute), which restarts the
-  kernel under the profiler. Then "Run and profile selected cells"
-  (Ctrl/Cmd+Shift+Enter) runs the selected cells under it. Reports go next to
-  the notebook; open them in the Nsight desktop apps. The `nvtx` package it
-  needs is preinstalled.
+  Compute (`ncu`). In a notebook, choose **NVIDIA Nsight > Profiling with
+  Nsight Systems...** (or Compute), which restarts the kernel under the
+  profiler. Select cells and use the new "Run and profile" toolbar button
+  (Ctrl/Cmd+Shift+Enter) to run them under it. The report (`.nsys-rep` or
+  `.ncu-rep`) is saved next to the notebook; download it and open it in the
+  Nsight desktop app. The menu's "Nsight Streamer" item needs a Docker
+  daemon, which DSMLP doesn't give you. The `nvtx` package it needs is
+  preinstalled.
 
 What they can't show, on any Kubernetes cluster:
 
