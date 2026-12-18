@@ -122,6 +122,22 @@ ENV NB_USER=${NB_USER} \
 # uv marks its Python as externally managed (PEP 668), hence
 # --break-system-packages here; the marker stays, reworded, further down.
 # Bytecode is precompiled because users can't write .pyc files here.
+#
+# GPU tools go in alongside, since JupyterLab extensions must live in the
+# server's environment (users can't add them from a venv):
+#   * jupyterlab-nvdashboard: GPU utilization/memory/PCIe/NVLink charts.
+#   * nvitop: `nvitop` in a terminal, plus a Python API for logging metrics.
+#   * jupyterlab-nvidia-nsight: run cells under the base image's nsys/ncu.
+#     Its Nsight Compute mode imports nvtx in the kernel and otherwise offers
+#     to pip install it, which can't work here.
+# They're pinned because a labextension built against a newer JupyterLab than
+# upstream's is installed without complaint and then silently not loaded
+# (Nsight 0.8+ wants JupyterLab >= 4.4; upstream is on 4.2). The smoke test
+# below fails the build if any labextension is incompatible.
+ARG NVDASHBOARD_VERSION=0.15.0
+ARG NVITOP_VERSION=1.7.2
+ARG NSIGHT_EXT_VERSION=0.7.1
+ARG NVTX_VERSION=0.2.17
 RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages \
@@ -129,7 +145,11 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
         "jupyter_server==${JUPYTERSERVER_VERSION}" \
         "jupyterlab==${JUPYTERLAB_VERSION}" \
         "notebook==${NOTEBOOK_VERSION}" \
-        ipykernel && \
+        ipykernel \
+        "jupyterlab-nvdashboard==${NVDASHBOARD_VERSION}" \
+        "nvitop==${NVITOP_VERSION}" \
+        "jupyterlab-nvidia-nsight==${NSIGHT_EXT_VERSION}" \
+        "nvtx==${NVTX_VERSION}" && \
     "$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/jupyter" \
         labextension disable @jupyterlab/extensionmanager-extension && \
     mkdir -p /etc/jupyter
@@ -211,6 +231,19 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     jupyterhub-singleuser --version && \
     jupyter lab --version && \
     python3 -c "import ipykernel, jupyterhub.singleuser" && \
+    labext="$(jupyter labextension list 2>&1 | sed 's/\x1b\[[0-9;]*m//g')" && \
+    srvext="$(jupyter server extension list 2>&1 | sed 's/\x1b\[[0-9;]*m//g')" && \
+    { ! grep -q 'not compatible' <<< "${labext}" || \
+        { echo "${labext}" >&2; echo "a labextension doesn't fit this JupyterLab (above)" >&2; exit 1; }; } && \
+    for ext in jupyterlab-nvdashboard jupyterlab-nvidia-nsight; do \
+        grep -Eq "^ +${ext} v[^ ]+ enabled +OK" <<< "${labext}" || \
+            { echo "${labext}" >&2; echo "labextension ${ext} not enabled and OK" >&2; exit 1; }; \
+        grep -Eq "^ +${ext//-/_} [^ ]+ OK" <<< "${srvext}" || \
+            { echo "${srvext}" >&2; echo "server extension ${ext//-/_} not OK" >&2; exit 1; }; \
+    done && \
+    nvitop --version && \
+    python3 -I -c "import pynvml, nvtx, nvitop" && \
+    command -v nsys && command -v ncu && \
     runuser -u "${NB_USER}" -- test -r /etc/jupyter/jupyter_server_config.py && \
     runuser -u "${NB_USER}" -- test -x /run_jupyter.sh && \
     ldconfig -p | grep 'libnccl\.so\.2 ' > /dev/null && \

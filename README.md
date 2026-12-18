@@ -100,6 +100,43 @@ In a terminal, `python3`, `pip`, `jupyter` and `torchrun` are the image's,
 and the default "Python 3 (ipykernel)" kernel is the same environment. It
 already has PyTorch 2.14.1, torchvision 0.29.1 and torchaudio 2.11.1.
 
+### Watching and profiling the GPU
+
+Three tools come preinstalled. They're part of the image's Jupyter
+environment, since JupyterLab extensions can't be added from a venv:
+
+- **GPU dashboards**
+  ([jupyterlab-nvdashboard](https://github.com/rapidsai/jupyterlab-nvdashboard)):
+  the GPU icon in JupyterLab's left sidebar opens live charts of GPU
+  utilization, GPU memory, PCIe and NVLink throughput, and CPU/RAM. Drag them
+  next to your notebook.
+- **`nvitop`** in a terminal: an interactive `nvidia-smi`. In Python,
+  `nvitop.ResourceMetricCollector` records GPU metrics around a training
+  loop.
+- **Nsight**
+  ([jupyterlab-nvidia-nsight](https://pypi.org/project/jupyterlab-nvidia-nsight/)):
+  profile notebook cells with the image's Nsight Systems (`nsys`) or Nsight
+  Compute (`ncu`). In a notebook, choose **NVIDIA Nsight > Profiling with
+  Nsight Systems...** (or Compute), which restarts the kernel under the
+  profiler. Select cells and use the new "Run and profile" toolbar button
+  (Ctrl/Cmd+Shift+Enter) to run them under it. The report (`.nsys-rep` or
+  `.ncu-rep`) is saved next to the notebook; download it and open it in the
+  Nsight desktop app. The menu's "Nsight Streamer" item needs a Docker
+  daemon, which DSMLP doesn't give you. The `nvtx` package it needs is
+  preinstalled.
+
+What they can't show, on any Kubernetes cluster:
+
+- **MIG slices:** NVIDIA's driver doesn't report utilization for one MIG
+  instance, so utilization charts stay empty or read N/A. Memory still works.
+- **Shared or time-sliced GPUs:** the numbers are for the whole card,
+  including other users' work.
+- **Process lists:** the container can't see GPU processes, so `nvitop`'s
+  process panel is mostly empty. Per-device numbers are fine.
+- **Nsight Compute** (`ncu`) needs access to GPU performance counters, which
+  clusters usually reserve for admins (`ERR_NVGPUCTRPERM`). Nsight Systems
+  timelines work without it.
+
 ### Python packages: make a venv with mkvenv
 
 The image's Python is read-only: `pip install` there stops with
