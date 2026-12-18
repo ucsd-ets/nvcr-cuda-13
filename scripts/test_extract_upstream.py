@@ -141,17 +141,19 @@ class MainTests(unittest.TestCase):
         ds = self.write("ds.Dockerfile", DATASCIENCE)
         ml = self.write("ml.Dockerfile", SCIPY_ML)
         extra = self.write("extra.txt", "# comment\nlocales   # trailing comment\n\nvim\n")
+        more = self.write("more.txt", "gfortran\nvim\n")
         exclude = self.write("exclude.txt", "screen\ngone-upstream\n")
         apt_out, args_out = self.dir / "apt.txt", self.dir / "args.env"
         code, err = self.run_main(
-            "--dockerfile", ds, "--dockerfile", ml, "--extra", extra, "--exclude", exclude,
+            "--dockerfile", ds, "--dockerfile", ml, "--extra", extra, "--extra", more,
+            "--exclude", exclude,
             "--apt-out", str(apt_out), "--args-out", str(args_out),
             "--arg", "JUPYTERHUB_VERSION", "--arg", "JUPYTERLAB_VERSION",
             "--check-arg", "PYTHON_VERSION=python-3.13.12",
         )
         self.assertEqual(code, 0, err)
         self.assertEqual(apt_out.read_text().split(),
-                         ["build-essential", "git", "locales", "p7zip-full", "vim"])
+                         ["build-essential", "gfortran", "git", "locales", "p7zip-full", "vim"])
         self.assertEqual(args_out.read_text(),
                          "JUPYTERHUB_VERSION=4.1.5\nJUPYTERLAB_VERSION=4.2.4\n")
         self.assertIn("also runs: chmod 1777 /var/run/screen", err)

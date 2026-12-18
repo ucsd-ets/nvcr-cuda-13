@@ -7,13 +7,16 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 |---|---|
 | CUDA 13.3.1 toolkit (nvcc), cuDNN 9.24, NCCL 2.30.7, TensorRT 11.1, Nsight, OpenMPI/UCX/rdma-core | NVIDIA's [CUDA Deep Learning](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda-dl-base) base image, `nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04` ([release notes](https://docs.nvidia.com/deeplearning/frameworks/cuda-dl-release-notes/rel-26-07.html)) |
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
+| For research code: gfortran, gdb, valgrind, meson/ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, NetCDF-Fortran, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt) |
+| `micromamba` (conda environments), `gh`, `rclone` | [conda-forge](https://conda-forge.org/), pinned in the Dockerfile ([below](#conda-environments-micromamba)) |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
 | `mkvenv` | Makes venvs that reuse the image's packages ([below](#python-packages-make-a-venv-with-mkvenv)) |
 
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
 an `en_US.UTF-8` locale and ships upstream's Jupyter server settings and
-`/run_jupyter.sh`.
+`/run_jupyter.sh`. Unlike them, it has man pages, and it limits common thread
+pools to the container's CPU limit ([below](#cpu-threads)).
 
 ## How upstream changes get in
 
@@ -21,8 +24,10 @@ The [Dockerfile](Dockerfile) downloads upstream's `datascience-notebook` and
 `scipy-ml-notebook` Dockerfiles from `UPSTREAM_REF` (default `main`), and
 [`scripts/extract_upstream.py`](scripts/extract_upstream.py) pulls out:
 
-- every package they `apt-get install`, plus [`apt/extra.txt`](apt/extra.txt),
-  minus [`apt/exclude.txt`](apt/exclude.txt);
+- every package they `apt-get install`, plus [`apt/extra.txt`](apt/extra.txt)
+  (what upstream gets from its own base image) and
+  [`apt/research.txt`](apt/research.txt) (this image's additions), minus
+  [`apt/exclude.txt`](apt/exclude.txt);
 - upstream's `JUPYTERHUB_VERSION`, `JUPYTERSERVER_VERSION`,
   `JUPYTERLAB_VERSION` and `NOTEBOOK_VERSION`.
 
@@ -202,6 +207,55 @@ extra space. PyTorch installed there brings its own CUDA, cuDNN and NCCL as
 Venvs of either kind survive restarts and image updates as long as the image
 stays on Python 3.13.
 
+### Conda environments: micromamba
+
+For a project that ships an `environment.yml`, or needs packages that only
+conda has, use `micromamba`. It reads the same files and takes the same
+commands as `conda` for creating and using environments, and needs no root.
+`conda` and `mamba` themselves aren't installed.
+
+```bash
+micromamba env create -f environment.yml
+```
+
+```bash
+micromamba activate myenv
+```
+
+To use it from Jupyter, the environment needs `ipykernel`:
+
+```bash
+python -m ipykernel install --user --name myenv --display-name "Python (myenv)"
+```
+
+`micromamba activate` works in any terminal without `micromamba shell init`.
+
+- **Where things go:** environments in `~/micromamba/envs`, downloaded
+  packages in `~/micromamba/pkgs`, both in your home directory's quota. Even
+  Python with NumPy alone takes about 450 MB, cache included.
+  `micromamba clean --all` empties the package cache; `micromamba env remove
+  -n myenv` deletes an environment.
+- **Channels:** conda-forge only. An `environment.yml` that lists `defaults`
+  gets conda-forge instead, because Anaconda's own channels need a paid
+  license at UC San Diego's size. Naming one of them by URL still works, and
+  micromamba warns about it; check the license first.
+- **Separate from the image:** a conda environment has its own Python and
+  its own libraries. PyTorch or TensorFlow installed there bring their own
+  CUDA libraries (several GB), as they do in a `uv venv`.
+
+### CPU threads
+
+A container sees all of its node's cores, so OpenMP, OpenBLAS, MKL and
+PyTorch would each start one thread per core of the node, far more than the
+container may use, which slows everything down. The image sets
+`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to the
+container's CPU limit, rounded up. It reads the limit from the container's
+cgroup, where Kubernetes puts the pod's CPU limit (and `docker run --cpus`
+its own), so it works on any cluster; without a limit they stay unset.
+Jupyter kernels, terminals, ssh sessions and bash scripts all get them. Set
+any of them yourself to override it
+([`scripts/cpu-threads.sh`](scripts/cpu-threads.sh)).
+
 ## Requirements and caveats
 
 - **GPUs:** Turing (compute capability 7.5) or newer. CUDA 13 dropped Pascal
@@ -212,12 +266,20 @@ stays on Python 3.13.
   automatically enables the bundled forward-compatibility libraries when the
   host driver is older. NVIDIA's startup banner warns when the driver is too
   old.
-- **Size:** about 21.6 GB unpacked, of which PyTorch is about 3.4 GB.
+- **Size:** about 22.6 GB unpacked, of which PyTorch is about 3.4 GB, the
+  research packages about 0.8 GB and micromamba with gh and rclone 0.17 GB.
 - **PyTorch on GPUs** hasn't been tested yet; the build environment has no
   GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
   a DSMLP node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
+- **Two Pythons:** meson needs Ubuntu's Python 3.12, so it's installed as
+  `/usr/bin/python3` for Ubuntu's own tools. `python3` on the PATH is still
+  the image's 3.13 in `/usr/local/bin`.
+- **Man pages** of the base image's own Ubuntu packages come from Ubuntu's
+  current update where the base has an older version (man pages rarely
+  differ between them). Packages NVIDIA built itself, such as its rdma-core,
+  have none.
 
 ## Maintenance
 
@@ -226,6 +288,14 @@ stays on Python 3.13.
   also carry Ubuntu security updates.
 - **uv:** `UV_VERSION`. The build uses uv's preview `python install --default`;
   recheck it when bumping.
+- **Research packages:** [`apt/research.txt`](apt/research.txt). They go
+  through the same check as upstream's: the build fails if one would change
+  a package NVIDIA installed.
+- **micromamba, gh, rclone:** `MICROMAMBA_PKG` and `MICROMAMBA_SHA256` (the
+  file name and sha256 of conda-forge's `linux-64` micromamba package; both
+  are in conda-forge's
+  [repodata](https://conda.anaconda.org/conda-forge/linux-64/repodata.json)),
+  `TOOLS_GH_VERSION` and `TOOLS_RCLONE_VERSION` (conda-forge versions).
 - **Python:** `PYTHON_VERSION`; see above before changing the minor version.
 - **PyTorch:** `TORCH_VERSION`, `TORCHVISION_VERSION`, `TORCHAUDIO_VERSION`.
   They move together with `BASE_IMAGE`; see below.
