@@ -11,10 +11,11 @@
 #   * micromamba, for conda environments in users' home directories, from
 #     conda-forge only.
 #   * Python: a uv-managed CPython under /usr/local, read-only to users. Its
-#     own site-packages holds the Jupyter stack (upstream's versions) and
-#     PyTorch, the way upstream's images use /opt/conda, and its commands are
-#     linked into /usr/local/bin. Users make venvs with mkvenv, which reuses
-#     the image's packages, or start empty ones with `uv venv`.
+#     own site-packages holds the Jupyter stack (upstream's versions),
+#     PyTorch, and the data, NLP and deep learning libraries listed in
+#     python/requirements.txt, the way upstream's images use /opt/conda. Its
+#     commands are linked into /usr/local/bin. Users make venvs with mkvenv,
+#     which reuses the image's packages, or start empty ones with `uv venv`.
 #   * PyTorch: official pip wheels running on the base's NVIDIA libraries
 #     instead of their own copies, via placeholder packages.
 
@@ -112,9 +113,10 @@ ADD ${UPSTREAM_URL}/scipy-ml-notebook/Dockerfile /tmp/upstream/scipy-ml-notebook
 COPY scripts/extract_upstream.py /tmp/build/
 COPY apt/ /tmp/build/apt/
 
-# The final package list and upstream's Jupyter versions are kept in
-# /usr/local/share/datahub/ for reference. The build fails if apt would change
-# or remove any package NVIDIA (or its networking vendors) installed.
+# The final package list and the upstream versions this image follows
+# (Jupyter's, and pandas', statsmodels', bottleneck's and numexpr's) are kept
+# in /usr/local/share/datahub/ for reference. The build fails if apt would
+# change or remove any package NVIDIA (or its networking vendors) installed.
 #
 # Man pages: the base image's own packages get theirs from the manpages stage
 # above; the dpkg rule that drops them is relaxed first, so that what's
@@ -139,6 +141,8 @@ RUN if [[ -f /etc/dpkg/dpkg.cfg.d/excludes ]]; then \
         --apt-out /usr/local/share/datahub/apt-packages.txt \
         --arg JUPYTERHUB_VERSION --arg JUPYTERSERVER_VERSION \
         --arg JUPYTERLAB_VERSION --arg NOTEBOOK_VERSION \
+        --arg PANDAS_VERSION --arg STATSMODELS_VERSION \
+        --arg BOTTLENECK_VERSION --arg NUMEXPR_VERSION \
         --args-out /usr/local/share/datahub/upstream-versions.env \
         --check-arg "PYTHON_VERSION=python-${PYTHON_VERSION}" && \
     echo "UPSTREAM_REF=${UPSTREAM_REF}" >> /usr/local/share/datahub/upstream-versions.env && \
@@ -359,6 +363,61 @@ RUN wheels=/usr/local/share/datahub/wheels && \
         numpy && \
     uv pip check --python /usr/local/bin/python3
 
+# --- Data, NLP and deep learning libraries -----------------------------------
+# python/requirements.txt: what upstream's scipy-ml-notebook offers for data
+# work, NLP and deep learning with PyTorch, without TensorFlow (that file says
+# what else is left out and why). They go into the image's Python like
+# Jupyter and PyTorch, so the default kernel has them and mkvenv venvs reuse
+# them. The list stays in /usr/local/share/datahub/ for reference.
+#   * pandas, statsmodels, bottleneck and numexpr are at upstream's versions,
+#     read from its Dockerfile like the Jupyter versions.
+#   * ipywidgets (with jupyterlab_widgets), ipympl and plotly are pinned:
+#     they carry JupyterLab extensions, with the risk the Jupyter step above
+#     describes. The smoke test checks that all three are enabled and OK.
+#   * torch, torchvision, torchaudio and the placeholders for NVIDIA's
+#     libraries, the Jupyter versions, the GPU tools and meson are passed as
+#     constraints: if a library here needs a different version of one, the
+#     build fails instead of replacing it (a torch from PyPI would also bring
+#     its own CUDA). Other packages already installed may move to fit, e.g.
+#     numpy, since numba often trails new numpy releases by a few months;
+#     `uv pip check` then checks the whole environment.
+ARG IPYWIDGETS_VERSION=8.1.8
+ARG JUPYTERLAB_WIDGETS_VERSION=3.0.16
+ARG IPYMPL_VERSION=0.10.0
+ARG PLOTLY_VERSION=7.2.0
+COPY python/requirements.txt /usr/local/share/datahub/python-requirements.txt
+RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
+    constraints=/tmp/build/python-constraints.txt && \
+    { uv pip freeze --python /usr/local/bin/python3 | grep -E '^[^=]+==[^=]+\+system$' > "${constraints}" || \
+        { echo "no +system placeholders installed to keep (see the PyTorch step)" >&2; exit 1; }; } && \
+    printf '%s\n' \
+        "torch==${TORCH_VERSION}" \
+        "torchvision==${TORCHVISION_VERSION}" \
+        "torchaudio==${TORCHAUDIO_VERSION}" \
+        "jupyterhub==${JUPYTERHUB_VERSION}" \
+        "jupyter-server==${JUPYTERSERVER_VERSION}" \
+        "jupyterlab==${JUPYTERLAB_VERSION}" \
+        "notebook==${NOTEBOOK_VERSION}" \
+        "jupyterlab-nvdashboard==${NVDASHBOARD_VERSION}" \
+        "nvitop==${NVITOP_VERSION}" \
+        "jupyterlab-nvidia-nsight==${NSIGHT_EXT_VERSION}" \
+        "nvtx==${NVTX_VERSION}" \
+        "meson==${MESON_VERSION}" \
+        "pandas==${PANDAS_VERSION}" \
+        "statsmodels==${STATSMODELS_VERSION}" \
+        "bottleneck==${BOTTLENECK_VERSION}" \
+        "numexpr==${NUMEXPR_VERSION}" \
+        "ipywidgets==${IPYWIDGETS_VERSION}" \
+        "jupyterlab-widgets==${JUPYTERLAB_WIDGETS_VERSION}" \
+        "ipympl==${IPYMPL_VERSION}" \
+        "plotly==${PLOTLY_VERSION}" >> "${constraints}" && \
+    uv pip install --no-cache --compile-bytecode \
+        --python /usr/local/bin/python3 --break-system-packages \
+        --find-links /usr/local/share/datahub/wheels \
+        --constraint "${constraints}" \
+        -r /usr/local/share/datahub/python-requirements.txt && \
+    uv pip check --python /usr/local/bin/python3
+
 # --- Commands, the read-only marker, and mkvenv ------------------------------
 # Every command the image's Python installed (jupyter, pip, torchrun, ...) is
 # linked into /usr/local/bin rather than adding its bin directory to PATH:
@@ -422,9 +481,11 @@ RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
     if [[ -n "${IMAGE_REVISION}" ]]; then info="git ${IMAGE_REVISION:0:12}, ${info}"; fi && \
     echo "${IMAGE_REF:-local build} (${info})" > /usr/local/share/datahub/image
 
-# Smoke test, then drop root. As jovyan: pip can't install into the image's
-# Python, and a venv from mkvenv sees every image package as installed (uv
-# accepts the image's torch offline) and imports them.
+# Smoke test, then drop root. As jovyan: the libraries import (numba and
+# matplotlib write caches on import, which as jovyan land in its home, emptied
+# at the end, instead of in the image's site-packages), pip can't install
+# into the image's Python, and a venv from mkvenv sees every image package as
+# installed (uv accepts the image's torch offline) and imports them.
 RUN rm -rf /tmp/upstream /tmp/build && \
     [[ -s /usr/local/share/datahub/image ]] && \
     jupyterhub-singleuser --version && \
@@ -439,6 +500,10 @@ RUN rm -rf /tmp/upstream /tmp/build && \
             { echo "${labext}" >&2; echo "labextension ${ext} not enabled and OK" >&2; exit 1; }; \
         grep -Eq "^ +${ext//-/_} [^ ]+ OK" <<< "${srvext}" || \
             { echo "${srvext}" >&2; echo "server extension ${ext//-/_} not OK" >&2; exit 1; }; \
+    done && \
+    for ext in @jupyter-widgets/jupyterlab-manager jupyter-matplotlib jupyterlab-plotly; do \
+        grep -Eq "^ +${ext} v[^ ]+ enabled +OK" <<< "${labext}" || \
+            { echo "${labext}" >&2; echo "labextension ${ext} not enabled and OK" >&2; exit 1; }; \
     done && \
     nvitop --version && \
     gdb --version > /dev/null && valgrind --version > /dev/null && \
@@ -473,6 +538,14 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     python3 -I -c "import torch, torchvision, torchaudio; \
         print('torch', torch.__version__, '| cuDNN', torch.backends.cudnn.version(), \
               '| NCCL', torch.cuda.nccl.version())" && \
+    runuser -u "${NB_USER}" -- python3 -I -c "import pandas, pyarrow, scipy, sklearn, statsmodels.api, \
+        numexpr, bottleneck, tables, h5py, openpyxl, xlrd, dask.dataframe, distributed, numba, Cython, \
+        cloudpickle, dill, bs4, sympy, skimage, umap, datascience, matplotlib.pyplot, seaborn, plotly, \
+        bokeh, altair, ipywidgets, ipympl, tqdm, nltk, transformers, tokenizers, datasets, \
+        huggingface_hub, safetensors, accelerate, any_llm, timm, tensorboard, cv2, pycocotools, einops; \
+        from torch.utils.tensorboard import SummaryWriter; \
+        assert transformers.is_torch_available(), 'transformers cannot use torch'; \
+        assert hasattr(cv2, 'xfeatures2d'), 'cv2 is not the contrib build'" && \
     site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" && \
     test ! -e "${site}/nvidia" && \
     { runuser -u "${NB_USER}" -- pip install --no-index --user six 2>&1 || true; } | \
