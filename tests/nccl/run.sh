@@ -1,5 +1,5 @@
 #!/bin/bash
-# Multi-GPU NCCL test for ghcr.io/ucsd-ets/nvcr-cuda-13. In a pod with 2+ GPUs:
+# Multi-GPU NCCL test for ghcr.io/ucsd-ets/parasol-nvidia-dl. In a pod with 2+ GPUs:
 #
 #     bash tests/nccl/run.sh
 #

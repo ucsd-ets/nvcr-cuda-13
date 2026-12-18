@@ -1,6 +1,6 @@
-# CUDA 13 image for PARASOL
+# PARASOL NVIDIA DL image
 
-`ghcr.io/ucsd-ets/nvcr-cuda-13:<tag>` is a GPU image that leaves the CUDA
+`ghcr.io/ucsd-ets/parasol-nvidia-dl:<tag>` is a GPU image that leaves the CUDA
 stack to NVIDIA and adds UC San Diego's usual tools on top.
 
 | Layer | Source |
@@ -84,7 +84,7 @@ git tag 20261217v1
 git push origin 20261217v1
 ```
 
-That publishes `ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1`, and also moves
+That publishes `ghcr.io/ucsd-ets/parasol-nvidia-dl:20261217v1`, and also moves
 `latest` to that image: every tag build does.
 
 Every build re-reads upstream and re-resolves apt and Python packages, so
@@ -93,20 +93,20 @@ tag such as `stable` at an image you already tested, retag it in the
 registry instead of rebuilding:
 
 ```bash
-docker buildx imagetools create -t ghcr.io/ucsd-ets/nvcr-cuda-13:stable ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1
+docker buildx imagetools create -t ghcr.io/ucsd-ets/parasol-nvidia-dl:stable ghcr.io/ucsd-ets/parasol-nvidia-dl:20261217v1
 ```
 
 To build locally (the NVIDIA base alone is a 6.1 GB download, 10.3 GB
 unpacked):
 
 ```bash
-docker build -t nvcr-cuda-13 .
+docker build -t parasol-nvidia-dl .
 ```
 
 ## Using it on PARASOL
 
 ```bash
-launch-scipy-ml.sh -i ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 -P Always
+launch-scipy-ml.sh -i ghcr.io/ucsd-ets/parasol-nvidia-dl:20261217v1 -P Always
 ```
 
 `-P Always` makes the node pull the current image for a tag; drop it once
@@ -204,8 +204,8 @@ the check. Each of these messages names the image the venv was set up on and
 the image now running, e.g.
 
 ```
-mkvenv:   venv set up on:  ghcr.io/ucsd-ets/nvcr-cuda-13:20261201v1 (git 1a2b3c4d5e6f, built 2026-12-01T18:04Z)
-mkvenv:   image running:   ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 (git 69642e3abcde, built 2026-12-17T21:30Z)
+mkvenv:   venv set up on:  ghcr.io/ucsd-ets/parasol-nvidia-dl:20261201v1 (git 1a2b3c4d5e6f, built 2026-12-01T18:04Z)
+mkvenv:   image running:   ghcr.io/ucsd-ets/parasol-nvidia-dl:20261217v1 (git 69642e3abcde, built 2026-12-17T21:30Z)
 ```
 
 The running image's name is in `/usr/local/share/parasol/image` (CI writes the
@@ -370,17 +370,17 @@ any of them yourself to override it
 pod. Launch one with two or more Turing-or-newer GPUs:
 
 ```bash
-launch-scipy-ml.sh -i ghcr.io/ucsd-ets/nvcr-cuda-13:<tag> -g 2 -c 8 -m 32
+launch-scipy-ml.sh -i ghcr.io/ucsd-ets/parasol-nvidia-dl:<tag> -g 2 -c 8 -m 32
 ```
 
 Then, in the pod:
 
 ```bash
-git clone https://github.com/ucsd-ets/nvcr-cuda-13
+git clone https://github.com/ucsd-ets/parasol-nvidia-dl
 ```
 
 ```bash
-bash nvcr-cuda-13/tests/nccl/run.sh
+bash parasol-nvidia-dl/tests/nccl/run.sh
 ```
 
 It reports the GPUs, driver and topology, and stops early if the pod has fewer
