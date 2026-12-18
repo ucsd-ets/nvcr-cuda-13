@@ -311,6 +311,16 @@ RUN case "$(uname -m)" in \
 # would bring Ubuntu's Python 3.12 as /usr/bin/python3. It builds with the
 # ninja from apt/research.txt, and its command is linked into /usr/local/bin
 # with the others below.
+#
+# JupyterLab's extension manager is off. Its panel is disabled, as upstream
+# does, and the server runs the read-only manager
+# (/etc/jupyter/jupyter_lab_config.json), since users can't install into this
+# Python anyway. The default PyPI manager in upstream's JupyterLab 4.2.4
+# passes httpx a `proxies` argument that httpx 0.28 removed, so it crashes at
+# startup, logs a traceback in every server's log and falls back to read-only.
+# LabApp reads this setting from jupyter_lab_config, not from
+# jupyter_server_config.d/. The smoke test starts a server and fails on a
+# traceback.
 ARG NVDASHBOARD_VERSION=0.15.0
 ARG NVITOP_VERSION=1.7.2
 ARG NSIGHT_EXT_VERSION=0.7.1
@@ -331,7 +341,8 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
         "meson==${MESON_VERSION}" && \
     "$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/jupyter" \
         labextension disable @jupyterlab/extensionmanager-extension && \
-    mkdir -p /etc/jupyter
+    mkdir -p /etc/jupyter && \
+    printf '%s\n' '{"LabApp": {"extension_manager": "readonly"}}' > /etc/jupyter/jupyter_lab_config.json
 
 # --- PyTorch on NVIDIA's libraries -------------------------------------------
 # PyTorch's pip wheels normally bring their own CUDA, cuDNN and NCCL (~3.3 GB)
@@ -481,11 +492,14 @@ RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
     if [[ -n "${IMAGE_REVISION}" ]]; then info="git ${IMAGE_REVISION:0:12}, ${info}"; fi && \
     echo "${IMAGE_REF:-local build} (${info})" > /usr/local/share/datahub/image
 
-# Smoke test, then drop root. As jovyan: the libraries import (numba and
-# matplotlib write caches on import, which as jovyan land in its home, emptied
-# at the end, instead of in the image's site-packages), pip can't install
-# into the image's Python, and a venv from mkvenv sees every image package as
-# installed (uv accepts the image's torch offline) and imports them.
+# Smoke test, then drop root. As jovyan: a JupyterLab server starts, with the
+# read-only extension manager and no traceback (in a throwaway HOME, so no
+# cookie secret or runtime files stay in the image), the libraries import
+# (numba and matplotlib write caches on import, which as jovyan land in its
+# home, emptied at the end, instead of in the image's site-packages), pip
+# can't install into the image's Python, and a venv from mkvenv sees every
+# image package as installed (uv accepts the image's torch offline) and
+# imports them.
 RUN rm -rf /tmp/upstream /tmp/build && \
     [[ -s /usr/local/share/datahub/image ]] && \
     jupyterhub-singleuser --version && \
@@ -533,6 +547,15 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     command -v nsys && command -v ncu && \
     runuser -u "${NB_USER}" -- test -r /etc/jupyter/jupyter_server_config.py && \
     runuser -u "${NB_USER}" -- test -x /run_jupyter.sh && \
+    runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
+        export HOME=\"\$(mktemp -d)\"; cd \"\${HOME}\"; \
+        jupyter lab --no-browser --ip=127.0.0.1 --port=18888 --IdentityProvider.token=smoke > server.log 2>&1 & \
+        pid=\$!; \
+        for _ in \$(seq 60); do curl -fsS -o /dev/null 'http://127.0.0.1:18888/api/status?token=smoke' && break; sleep 1; done; \
+        kill \"\${pid}\"; wait \"\${pid}\" || true; \
+        grep -q \"Extension Manager is 'readonly'\" server.log && ! grep -q Traceback server.log || \
+            { cat server.log >&2; echo 'jupyter lab: extension manager not read-only, or a traceback at startup' >&2; exit 1; }; \
+        rm -rf \"\${HOME}\"" && \
     ldconfig -p | grep 'libnccl\.so\.2 ' > /dev/null && \
     ldconfig -p | grep 'libcudnn\.so\.9 ' > /dev/null && \
     python3 -I -c "import torch, torchvision, torchaudio; \

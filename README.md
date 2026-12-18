@@ -18,7 +18,10 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
 an `en_US.UTF-8` locale and ships upstream's Jupyter server settings and
 `/run_jupyter.sh`. Unlike them, it has man pages, and it limits common thread
-pools to the container's CPU limit ([below](#cpu-threads)).
+pools to the container's CPU limit ([below](#cpu-threads)). JupyterLab's
+extension manager is read-only, since users can't install into the image's
+Python anyway; JupyterLab 4.2.4's default PyPI manager also crashes at
+startup with current httpx.
 
 ## How upstream changes get in
 
