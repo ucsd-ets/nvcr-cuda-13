@@ -319,9 +319,9 @@ any of them yourself to override it
   1.3 GB (the research packages about 0.5 GB of that), Jupyter 0.3 GB and
   micromamba with gh and rclone 0.17 GB. Docker's default image store keeps
   the compressed layers too, so locally the image takes about 24 GB of disk.
-- **Tested on PARASOL GPUs:** eight RTX 6000s, and four A30s as two NVLink
-  pairs. CI builds without a GPU, so GPU behavior is checked on the
-  cluster. After bumping `BASE_IMAGE` or PyTorch, rerun the
+- **Tested on PARASOL GPUs:** eight RTX PRO 6000 Blackwells, and four A30s
+  as two NVLink pairs. CI builds without a GPU, so GPU behavior is checked
+  on the cluster. After bumping `BASE_IMAGE` or PyTorch, rerun the
   [multi-GPU check](#testing-on-gpus) on a PARASOL node before tagging the
   image for users.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
