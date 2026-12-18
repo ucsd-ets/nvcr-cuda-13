@@ -244,6 +244,14 @@ extra space. PyTorch installed there brings its own CUDA, cuDNN and NCCL as
 Venvs of either kind survive restarts and image updates as long as the image
 stays on Python 3.13.
 
+Packages in `~/.local` (from `pip install --user`, or from an older image) are
+ignored: the image sets `PYTHONNOUSERSITE=1`, in its environment and in
+`/etc/bash.bashrc` for ssh sessions, so they can't shadow the image's
+packages in the image's Python, mkvenv venvs or micromamba environments. If
+an import that used to work now fails with `ModuleNotFoundError`, install
+that package into a venv instead, and delete `~/.local/lib/python3.*` once
+nothing needs it.
+
 ### Conda environments: micromamba
 
 For a project that ships an `environment.yml`, or needs packages that only

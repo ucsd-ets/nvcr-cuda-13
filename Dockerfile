@@ -452,6 +452,13 @@ RUN scripts="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts")
         '  uv venv ~/venvs/NAME    (an empty venv)' \
         '  then: source ~/venvs/NAME/bin/activate' > "${marker}"
 
+# Keep packages in ~/.local/lib/pythonX.Y/site-packages (left in persistent
+# home directories by older images or `pip install --user` elsewhere) off
+# sys.path, so they can't shadow the image's packages. Applies to the image's
+# Python, to mkvenv venvs (which see the image's site-packages) and to
+# micromamba environments.
+ENV PYTHONNOUSERSITE=1
+
 # Upstream's Jupyter server settings, and the launcher the upstream GPU image
 # ships at /run_jupyter.sh. (/etc/jupyter must exist beforehand: if ADD
 # --chmod creates it, the directory gets mode 644 and users can't enter it.)
@@ -467,14 +474,16 @@ COPY --chmod=644 scripts/cpu-threads.sh /usr/local/share/parasol/cpu-threads.sh
 # (made from skel above). Fails if Ubuntu's prompt stops matching.
 #
 # The system bashrc also gets, first, the CPU-limit thread counts
-# (scripts/cpu-threads.sh; first so non-interactive bash, which reads it
-# through the base image's BASH_ENV, gets them too) and, last, micromamba's
-# shell hook for interactive shells.
+# (scripts/cpu-threads.sh) and PYTHONNOUSERSITE (for ssh sessions, which miss
+# the ENV above) -- first so non-interactive bash, which reads it through the
+# base image's BASH_ENV, gets them too -- and, last, micromamba's shell hook
+# for interactive shells.
 RUN for rc in /etc/bash.bashrc /etc/skel/.bashrc "/home/${NB_USER}/.bashrc"; do \
         grep -q '\\u@' "${rc}" || { echo "no \\u@ prompt in ${rc}" >&2; exit 1; }; \
         sed -i 's/\\u@/${USER:-\\u}@/g' "${rc}"; \
     done && \
     sed -i '1i . /usr/local/share/parasol/cpu-threads.sh' /etc/bash.bashrc && \
+    sed -i '2i export PYTHONNOUSERSITE=1' /etc/bash.bashrc && \
     printf '%s\n' '' \
         '# micromamba activate/deactivate without `micromamba shell init`' \
         'eval "$(/usr/local/bin/micromamba shell hook -s bash)"' >> /etc/bash.bashrc
