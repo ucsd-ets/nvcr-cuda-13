@@ -7,7 +7,7 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 |---|---|
 | CUDA 13.3.1 toolkit (nvcc), cuDNN 9.24, NCCL 2.30.7, TensorRT 11.1, Nsight, OpenMPI/UCX/rdma-core | NVIDIA's [CUDA Deep Learning](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda-dl-base) base image, `nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04` ([release notes](https://docs.nvidia.com/deeplearning/frameworks/cuda-dl-release-notes/rel-26-07.html)) |
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
-| For research code: gdb, valgrind, ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, NetCDF-Fortran, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt) |
+| For research code: gdb, valgrind, meson and ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, HDF5/NetCDF tools, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt); meson from PyPI, in the image's Python |
 | `micromamba` (conda environments), `gh`, `rclone` | [conda-forge](https://conda-forge.org/), pinned in the Dockerfile ([below](#conda-environments-micromamba)) |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
@@ -287,7 +287,7 @@ any of them yourself to override it
   recheck it when bumping.
 - **Research packages:** [`apt/research.txt`](apt/research.txt). They go
   through the same check as upstream's: the build fails if one would change
-  a package NVIDIA installed.
+  a package NVIDIA installed. meson is `MESON_VERSION`, from PyPI.
 - **micromamba, gh, rclone:** `MICROMAMBA_PKG` and `MICROMAMBA_SHA256` (the
   file name and sha256 of conda-forge's `linux-64` micromamba package; both
   are in conda-forge's

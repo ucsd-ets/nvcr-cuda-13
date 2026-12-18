@@ -261,10 +261,16 @@ RUN [[ "$(uname -m)" == x86_64 ]] || \
 # upstream's is installed without complaint and then silently not loaded
 # (Nsight 0.8+ wants JupyterLab >= 4.4; upstream is on 4.2). The smoke test
 # below fails the build if any labextension is incompatible.
+#
+# meson, the build system, goes in here too, from PyPI: Ubuntu's package
+# would bring Ubuntu's Python 3.12 as /usr/bin/python3. It builds with the
+# ninja from apt/research.txt, and its command is linked into /usr/local/bin
+# with the others below.
 ARG NVDASHBOARD_VERSION=0.15.0
 ARG NVITOP_VERSION=1.7.2
 ARG NSIGHT_EXT_VERSION=0.7.1
 ARG NVTX_VERSION=0.2.17
+ARG MESON_VERSION=1.12.1
 RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages \
@@ -276,7 +282,8 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
         "jupyterlab-nvdashboard==${NVDASHBOARD_VERSION}" \
         "nvitop==${NVITOP_VERSION}" \
         "jupyterlab-nvidia-nsight==${NSIGHT_EXT_VERSION}" \
-        "nvtx==${NVTX_VERSION}" && \
+        "nvtx==${NVTX_VERSION}" \
+        "meson==${MESON_VERSION}" && \
     "$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/jupyter" \
         labextension disable @jupyterlab/extensionmanager-extension && \
     mkdir -p /etc/jupyter
@@ -394,6 +401,12 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     grep -Eq "envs directories : /home/${NB_USER}/micromamba/envs$" <<< "${mminfo}" && \
     grep -Eq "package cache : /home/${NB_USER}/micromamba/pkgs$" <<< "${mminfo}" && \
     [[ "$(runuser -u "${NB_USER}" -- bash -ic 'type -t micromamba' 2>/dev/null)" == function ]] && \
+    runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
+        cd \"\$(mktemp -d)\"; \
+        printf '%s\n' \"project('smoke', 'c')\" \"executable('smoke', 'smoke.c')\" > meson.build; \
+        echo 'int main(void) { return 0; }' > smoke.c; \
+        meson setup build; meson compile -C build; ./build/smoke; \
+        rm -rf \"\${PWD}\"" && \
     python3 -I -c "import pynvml, nvtx, nvitop" && \
     command -v nsys && command -v ncu && \
     runuser -u "${NB_USER}" -- test -r /etc/jupyter/jupyter_server_config.py && \

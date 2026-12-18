@@ -9,8 +9,10 @@
 # Left out on purpose:
 #   gfortran: it needs exactly its own build of gcc-13, so apt upgrades the
 #     base's whole gcc-13 toolchain, rewriting about 160 MB into the image.
-#   meson: it brings Ubuntu's Python 3.12 as /usr/bin/python3, next to the
-#     image's own Python.
+#   meson: Ubuntu's package brings Ubuntu's Python 3.12 as /usr/bin/python3,
+#     next to the image's own Python. The Dockerfile installs meson from
+#     PyPI into the image's Python instead (MESON_VERSION).
+#   libnetcdff-dev: NetCDF's Fortran bindings, no use without gfortran.
 
 # --- build and debug ---
 gdb
@@ -19,7 +21,7 @@ ltrace
 libtool-bin
 bison
 flex
-ninja-build
+ninja-build    # also what meson (from PyPI, see the Dockerfile) builds with
 swig
 gettext
 patchelf
@@ -35,7 +37,6 @@ libgsl-dev
 libeigen3-dev
 libsuitesparse-dev
 libtbb-dev
-libnetcdff-dev
 hdf5-tools
 netcdf-bin
 libgmp-dev
