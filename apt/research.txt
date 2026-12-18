@@ -1,17 +1,18 @@
 # Packages for research code, on top of upstream's list. Upstream's images
 # don't have these; this image adds them so people can build and run typical
-# C/C++/Fortran research code without root. One per line; "#" starts a
-# comment.
+# C/C++ research code without root. One per line; "#" starts a comment.
 #
-# Together they add about 780 MB to the image (measured on the 26.07 base):
-# 545 MB of new packages, biggest first OpenBLAS (100 MB), valgrind (75 MB,
-# 86 with the libc6-dbg it needs), miller (33 MB), gfortran (32 MB) and
-# shellcheck (19 MB), plus about 200 MB of base packages rewritten because
-# they get upgraded: gfortran needs exactly its own version of the base's
-# gcc-13 (about 160 MB), and meson's Python 3.12 the current libpython3.12.
+# Together they add about 515 MB to the image (measured on the 26.07 base),
+# biggest first: OpenBLAS (100 MB), valgrind (75 MB, 86 with the libc6-dbg it
+# needs), miller (33 MB) and shellcheck (19 MB).
+#
+# Left out on purpose:
+#   gfortran: it needs exactly its own build of gcc-13, so apt upgrades the
+#     base's whole gcc-13 toolchain, rewriting about 160 MB into the image.
+#   meson: it brings Ubuntu's Python 3.12 as /usr/bin/python3, next to the
+#     image's own Python.
 
 # --- build and debug ---
-gfortran
 gdb
 valgrind
 ltrace
@@ -19,7 +20,6 @@ libtool-bin
 bison
 flex
 ninja-build
-meson
 swig
 gettext
 patchelf

@@ -7,7 +7,7 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 |---|---|
 | CUDA 13.3.1 toolkit (nvcc), cuDNN 9.24, NCCL 2.30.7, TensorRT 11.1, Nsight, OpenMPI/UCX/rdma-core | NVIDIA's [CUDA Deep Learning](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda-dl-base) base image, `nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04` ([release notes](https://docs.nvidia.com/deeplearning/frameworks/cuda-dl-release-notes/rel-26-07.html)) |
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
-| For research code: gfortran, gdb, valgrind, meson/ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, NetCDF-Fortran, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt) |
+| For research code: gdb, valgrind, ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, NetCDF-Fortran, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt) |
 | `micromamba` (conda environments), `gh`, `rclone` | [conda-forge](https://conda-forge.org/), pinned in the Dockerfile ([below](#conda-environments-micromamba)) |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
@@ -266,16 +266,13 @@ any of them yourself to override it
   automatically enables the bundled forward-compatibility libraries when the
   host driver is older. NVIDIA's startup banner warns when the driver is too
   old.
-- **Size:** about 22.6 GB unpacked, of which PyTorch is about 3.4 GB, the
-  research packages about 0.8 GB and micromamba with gh and rclone 0.17 GB.
+- **Size:** about 22.3 GB unpacked, of which PyTorch is about 3.4 GB, the
+  research packages about 0.5 GB and micromamba with gh and rclone 0.17 GB.
 - **PyTorch on GPUs** hasn't been tested yet; the build environment has no
   GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
   a DSMLP node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
-- **Two Pythons:** meson needs Ubuntu's Python 3.12, so it's installed as
-  `/usr/bin/python3` for Ubuntu's own tools. `python3` on the PATH is still
-  the image's 3.13 in `/usr/local/bin`.
 - **Man pages** of the base image's own Ubuntu packages come from Ubuntu's
   current update where the base has an older version (man pages rarely
   differ between them). Packages NVIDIA built itself, such as its rdma-core,

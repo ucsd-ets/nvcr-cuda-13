@@ -6,7 +6,7 @@
 #   * OS packages: the ones ucsd-ets/datahub-docker-stack's
 #     datascience-notebook and scipy-ml-notebook images apt-get install, read
 #     from their Dockerfiles at build time, plus apt/extra.txt and
-#     apt/research.txt (compilers, libraries and tools for research code),
+#     apt/research.txt (debuggers, libraries and tools for research code),
 #     minus apt/exclude.txt. Upstream changes arrive with the next build.
 #   * micromamba, for conda environments in users' home directories, from
 #     conda-forge only.
@@ -379,7 +379,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
             { echo "${srvext}" >&2; echo "server extension ${ext//-/_} not OK" >&2; exit 1; }; \
     done && \
     nvitop --version && \
-    gfortran --version > /dev/null && \
+    gdb --version > /dev/null && valgrind --version > /dev/null && \
     ldconfig -p | grep 'libopenblas\.so\.0 ' > /dev/null && \
     fd --version && gh --version && rclone version && micromamba --version && \
     man -w ls bash git > /dev/null && man -w 3 printf > /dev/null && \
