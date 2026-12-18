@@ -17,8 +17,8 @@ stubs up to date. Packages the venv installed for real are left alone.
 
 Image check: the venv records which image packages it was stubbed from. If
 they no longer match (the venv is used on a different or updated image),
-every Python started from the venv stops with an error saying how to fix it,
-and so do uv commands that use it. Set MKVENV_NO_CHECK=1 to run anyway.
+every Python started from the venv stops with an error saying how to fix it.
+Set MKVENV_NO_CHECK=1 to run anyway.
 Every such message names the image the venv was set up on and the one now
 running: each image's build writes its name to /usr/local/share/parasol/image,
 and mkvenv copies it into PATH/.mkvenv-image (first= the image mkvenv first set
@@ -26,6 +26,13 @@ the venv up on, last= the one its stubs come from).
 A Jupyter kernel can't show that error (it goes to the server's log, and the
 notebook only sees the kernel die), so a kernel instead reruns mkvenv on the
 venv and starts; it stops as above only if that fails.
+uv doesn't reliably show it either. To inspect a venv, uv starts the venv's
+Python; if that stops, `uv pip install` prints the error, but `uv pip list`
+and the other read-only commands quietly report the image's Python instead.
+So that Python reruns mkvenv too, with mkvenv's output on the terminal when
+there is one. uv caches what it finds until the interpreter's file changes,
+so each image build touches that file (see the end of the Dockerfile);
+otherwise `uv pip` on a new image could use the old stubs unchecked.
 `source PATH/bin/activate` (bash/zsh) instead updates the stubs by rerunning
 mkvenv, and says so if the venv's Python is missing from this image.
 
@@ -80,12 +87,31 @@ def fresh():
     return fingerprint(DIRS) == EXPECTED
 
 
-def _refresh():
-    # Started by Jupyter (jupyter_client sets JPY_PARENT_PID): update the stubs rather than
-    # die where nobody can read why. mkvenv's output goes to stderr, i.e. the server's log.
+def _unseen():
+    """Who started this Python, if they wouldn't show the user the error below; else None."""
+    if "JPY_PARENT_PID" in os.environ:  # set by jupyter_client
+        return "kernel"
+    # uv inspecting the venv: python -I -B -c "...; from python.get_interpreter_info import main; main()"
+    if any("get_interpreter_info" in arg for arg in getattr(sys, "orig_argv", ())):
+        return "uv"
+    return None
+
+
+def _refresh(by):
+    # Update the stubs rather than die where nobody can read why. mkvenv's output goes to
+    # stderr: for a kernel that's the server's log. uv drops its probe's stderr unless the
+    # command then fails, so there the terminal comes first, if uv is in its foreground.
     import subprocess
+    out = 2
+    if by == "uv":
+        try:
+            tty = open("/dev/tty", "w")
+            if os.tcgetpgrp(tty.fileno()) == os.getpgrp():
+                out = tty
+        except OSError:
+            pass
     try:
-        r = subprocess.run([MKVENV, VENV], stdin=subprocess.DEVNULL, stdout=2, stderr=2,
+        r = subprocess.run([MKVENV, VENV], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                            timeout=600, env=dict(os.environ, MKVENV_NO_CHECK="1", VIRTUAL_ENV=VENV))
     except Exception:
         return False
@@ -97,9 +123,10 @@ def _check():
         return
     try:
         ok = fresh()
+        by = None if ok else _unseen()
     except Exception:
         return  # never break Python over a bug in this check
-    if not ok and "JPY_PARENT_PID" in os.environ and _refresh():
+    if by and _refresh(by):
         return
     if not ok:
         sys.stderr.write(

@@ -509,6 +509,17 @@ RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
 # can't install into the image's Python, and a venv from mkvenv sees every
 # image package as installed (uv accepts the image's torch offline) and
 # imports them.
+#
+# The interpreter's file is also touched here, once per build, for mkvenv's
+# image check under uv (see mkvenv's docstring). uv starts a venv's Python to
+# inspect it, which runs the check, but keeps the answer in ~/.cache/uv until
+# that file's change time differs. Home directories outlive the image, so
+# without the touch `uv pip` would use a venv's out-of-date stubs unchecked
+# whenever the layer holding Python wasn't rebuilt. The touch costs this
+# layer a copy of the interpreter (about 30 MB). The test around it is a venv
+# with out-of-date stubs and a warm uv cache: uv must leave it alone before
+# the touch and have it updated after. If a new uv fails the first half, it
+# no longer caches and the touch can go.
 RUN rm -rf /tmp/upstream /tmp/build && \
     [[ -s /usr/local/share/parasol/image ]] && \
     jupyterhub-singleuser --version && \
@@ -593,7 +604,17 @@ RUN rm -rf /tmp/upstream /tmp/build && \
         grep -qxF \"last=\$(cat /usr/local/share/parasol/image)\" /tmp/mkvenv-smoke/.mkvenv-image; \
         uv pip install --offline --python /tmp/mkvenv-smoke/bin/python 'torch==${TORCH_VERSION}'; \
         test \$(ls -d ${site}/*.dist-info | wc -l) -eq \
-             \$(grep -l mkvenv-stub /tmp/mkvenv-smoke/lib/python3*/site-packages/*.dist-info/INSTALLER | wc -l)" && \
+             \$(grep -l mkvenv-stub /tmp/mkvenv-smoke/lib/python3*/site-packages/*.dist-info/INSTALLER | wc -l); \
+        sed -i \"s/^EXPECTED = .*/EXPECTED = 'stale'/\" /tmp/mkvenv-smoke/lib/python3*/site-packages/_mkvenv_check.py; \
+        uv pip list --python /tmp/mkvenv-smoke/bin/python > /dev/null; \
+        rc=0; /tmp/mkvenv-smoke/bin/python -c pass 2> /dev/null || rc=\$?; \
+        [[ \${rc} -eq 3 ]] || { echo \"a venv with out-of-date stubs: its python exited \${rc}, not 3\" \
+            '(if 0, uv inspected the venv again without the touch below)' >&2; exit 1; }" && \
+    touch -c "$(readlink -f /usr/local/bin/python3)" && \
+    runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
+        uv pip list --python /tmp/mkvenv-smoke/bin/python > /dev/null; \
+        /tmp/mkvenv-smoke/bin/python -c pass || \
+            { echo 'uv pip did not get the out-of-date venv updated after the interpreter was touched' >&2; exit 1; }" && \
     rm -rf /tmp/mkvenv-smoke "/home/${NB_USER}/.cache"
 
 USER ${NB_UID}:${NB_GID}
