@@ -162,8 +162,10 @@ What the dashboards and `nvitop` can't show, on any Kubernetes cluster:
   instance, so utilization charts stay empty or read N/A. Memory still works.
 - **Shared or time-sliced GPUs:** the numbers are for the whole card,
   including other users' work.
-- **Process lists:** the container can't see GPU processes, so `nvitop`'s
-  process panel is mostly empty. Per-device numbers are fine.
+
+`nvidia-smi` and `nvitop` list your own processes on the GPU. They can't see
+processes in other containers, but PARASOL gives each container its own
+GPUs, so there are none to miss.
 
 ### Python packages: make a venv with mkvenv
 
