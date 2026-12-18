@@ -409,10 +409,24 @@ RUN for rc in /etc/bash.bashrc /etc/skel/.bashrc "/home/${NB_USER}/.bashrc"; do 
         '# micromamba activate/deactivate without `micromamba shell init`' \
         'eval "$(/usr/local/bin/micromamba shell hook -s bash)"' >> /etc/bash.bashrc
 
+# --- The image's name, for mkvenv ------------------------------------------
+# One line in /usr/local/share/datahub/image naming this build. mkvenv records
+# it in each venv and shows it, next to the running image's, whenever a venv
+# doesn't match the image. The image can't know its own digest, so this is the
+# tag and commit CI passes in (.github/workflows/docker.yml); a local build
+# without them says "local build". Declared here so they invalidate only the
+# layers below.
+ARG IMAGE_REF=
+ARG IMAGE_REVISION=
+RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
+    if [[ -n "${IMAGE_REVISION}" ]]; then info="git ${IMAGE_REVISION:0:12}, ${info}"; fi && \
+    echo "${IMAGE_REF:-local build} (${info})" > /usr/local/share/datahub/image
+
 # Smoke test, then drop root. As jovyan: pip can't install into the image's
 # Python, and a venv from mkvenv sees every image package as installed (uv
 # accepts the image's torch offline) and imports them.
 RUN rm -rf /tmp/upstream /tmp/build && \
+    [[ -s /usr/local/share/datahub/image ]] && \
     jupyterhub-singleuser --version && \
     jupyter lab --version && \
     python3 -c "import ipykernel, jupyterhub.singleuser" && \
@@ -466,6 +480,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
         mkvenv /tmp/mkvenv-smoke; \
         /tmp/mkvenv-smoke/bin/python -c 'import _mkvenv_check as c, torch, ipykernel; assert c.fresh()'; \
+        grep -qxF \"last=\$(cat /usr/local/share/datahub/image)\" /tmp/mkvenv-smoke/.mkvenv-image; \
         uv pip install --offline --python /tmp/mkvenv-smoke/bin/python 'torch==${TORCH_VERSION}'; \
         test \$(ls -d ${site}/*.dist-info | wc -l) -eq \
              \$(grep -l mkvenv-stub /tmp/mkvenv-smoke/lib/python3*/site-packages/*.dist-info/INSTALLER | wc -l)" && \
