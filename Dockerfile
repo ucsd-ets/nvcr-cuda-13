@@ -210,10 +210,12 @@ ENV NB_USER=${NB_USER} \
 # `micromamba activate` work without `micromamba shell init`.
 #
 # micromamba comes from conda-forge too (checked against its sha256). It
-# then installs gh and rclone into a root-owned prefix: Ubuntu's are years
-# old (gh 2.45, rclone 1.60, whose cloud logins have since changed). Its
-# package cache and HOME files go to /tmp/mamba-build for that, which is then
-# deleted; otherwise the system config puts ~500 MB of cache in /root.
+# then fetches gh and rclone, because Ubuntu's are years old (gh 2.45, rclone
+# 1.60, whose cloud logins have since changed). Both are single static
+# binaries, so they and their man pages are copied to /usr/local and the
+# conda environment they came in is deleted. That environment, micromamba's
+# package cache and its HOME files all go in /tmp/mamba-build; otherwise the
+# system config would put ~500 MB of cache in /root.
 # linux-64 only; for arm64 builds, add the linux-aarch64 file and sha256.
 # (The versions aren't named RCLONE_VERSION and GH_VERSION: build ARGs are
 # environment variables in later RUN steps, and rclone reads every RCLONE_*
@@ -242,10 +244,13 @@ RUN [[ "$(uname -m)" == x86_64 ]] || \
         '  - conda-forge' \
         'channel_priority: strict' > /etc/conda/.condarc && \
     HOME=/tmp/mamba-build CONDA_PKGS_DIRS=/tmp/mamba-build/pkgs \
-        micromamba create -y -q -r /tmp/mamba-build/root -p /opt/datahub-tools \
+        micromamba create -y -q -r /tmp/mamba-build/root -p /tmp/mamba-build/tools \
         "gh=${TOOLS_GH_VERSION}" "rclone=${TOOLS_RCLONE_VERSION}" && \
+    install -m 755 /tmp/mamba-build/tools/bin/gh /tmp/mamba-build/tools/bin/rclone /usr/local/bin/ && \
+    install -d /usr/local/share/man/man1 && \
+    install -m 644 /tmp/mamba-build/tools/share/man/man1/*.1 /usr/local/share/man/man1/ && \
     rm -rf /tmp/mamba-build && \
-    ln -s /opt/datahub-tools/bin/gh /opt/datahub-tools/bin/rclone /usr/local/bin/
+    mandb -q
 
 # --- Jupyter, in the image's Python itself -----------------------------------
 # jupyterhub-singleuser and friends at upstream's versions. They go into the
@@ -397,7 +402,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     [[ "$(runuser -u "${NB_USER}" -- ccache -k max_size)" == "1.0 GB" ]] && \
     ldconfig -p | grep 'libopenblas\.so\.0 ' > /dev/null && \
     fd --version && gh --version && rclone version && micromamba --version && \
-    man -w ls bash git > /dev/null && man -w 3 printf > /dev/null && \
+    man -w ls bash git gh rclone > /dev/null && man -w 3 printf > /dev/null && \
     grep -q 'the stupid content tracker' <<< "$(man -P cat git 2>&1)" && \
     sh -n /usr/local/share/datahub/cpu-threads.sh && bash -n /usr/local/share/datahub/cpu-threads.sh && \
     [[ "$(head -n 1 /etc/bash.bashrc)" == ". /usr/local/share/datahub/cpu-threads.sh" ]] && \
