@@ -1,4 +1,4 @@
-# CUDA 13 image for DataHub/DSMLP
+# CUDA 13 image for PARASOL
 
 `ghcr.io/ucsd-ets/nvcr-cuda-13:<tag>` is a GPU image that leaves the CUDA
 stack to NVIDIA and adds UC San Diego's usual tools on top.
@@ -39,7 +39,7 @@ The [Dockerfile](Dockerfile) downloads upstream's `datascience-notebook` and
 
 So each build picks up upstream's current lists; nothing is synced by hand.
 The build log shows what was read (`[upstream] ...` lines), and the image
-keeps the results in `/usr/local/share/datahub/`.
+keeps the results in `/usr/local/share/parasol/`.
 
 Guard rails:
 
@@ -103,7 +103,7 @@ unpacked):
 docker build -t nvcr-cuda-13 .
 ```
 
-## Using it on DSMLP
+## Using it on PARASOL
 
 ```bash
 launch-scipy-ml.sh -i ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 -P Always
@@ -148,7 +148,7 @@ environment, since JupyterLab extensions can't be added from a venv:
   (Ctrl/Cmd+Shift+Enter) to run them under it. The report (`.nsys-rep` or
   `.ncu-rep`) is saved next to the notebook; download it and open it in the
   Nsight desktop app. The menu's "Nsight Streamer" item needs a Docker
-  daemon, which DSMLP doesn't give you. The `nvtx` package it needs is
+  daemon, which PARASOL doesn't give you. The `nvtx` package it needs is
   preinstalled.
 
 What they can't show, on any Kubernetes cluster:
@@ -208,7 +208,7 @@ mkvenv:   venv set up on:  ghcr.io/ucsd-ets/nvcr-cuda-13:20261201v1 (git 1a2b3c4
 mkvenv:   image running:   ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 (git 69642e3abcde, built 2026-12-17T21:30Z)
 ```
 
-The running image's name is in `/usr/local/share/datahub/image` (CI writes the
+The running image's name is in `/usr/local/share/parasol/image` (CI writes the
 tag and commit it built; a local build says `local build`). The venv keeps
 its copy in `~/venvs/myproject/.mkvenv-image`: `first=` is the image mkvenv
 first set it up on, `last=` the one its stubs come from. Venvs made before
@@ -311,7 +311,7 @@ any of them yourself to override it
   the compressed layers too, so locally the image takes about 24 GB of disk.
 - **PyTorch on GPUs** hasn't been tested yet; the build environment has no
   GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
-  a DSMLP node.
+  a PARASOL node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
 - **ccache:** meson builds go through ccache by themselves, which keeps
@@ -411,8 +411,8 @@ least the versions torch pins.
 
 The placeholders are installed in the image's Python like any other package,
 so mkvenv venvs get them too. The wheels stay in
-`/usr/local/share/datahub/wheels`, where a plain venv can opt in with
-`uv pip install --find-links /usr/local/share/datahub/wheels torch==2.14.1 ...`
+`/usr/local/share/parasol/wheels`, where a plain venv can opt in with
+`uv pip install --find-links /usr/local/share/parasol/wheels torch==2.14.1 ...`
 (about 2.2 GB instead of 5.4 GB). Their `+system` versions sort above PyPI's,
 so uv picks them whenever the requested torch pins the same versions. Freezes
 and lockfiles made that way name versions that exist only in this image. The
@@ -425,6 +425,3 @@ for example `https://pypi.org/pypi/torch/2.14.1/json` under `requires_dist`.
 If torch pins newer libraries than the base has, the build stops with the
 mismatch. torchaudio has had no release since 2.11.1, which accepts any
 torch from 2.11 on.
-
-See [additional-information.md](additional-information.md) for general
-Dockerfile tips.
