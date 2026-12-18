@@ -279,8 +279,14 @@ any of them yourself to override it
   limit.
 - **Man pages** of the base image's own Ubuntu packages come from Ubuntu's
   current update where the base has an older version (man pages rarely
-  differ between them). Packages NVIDIA built itself, such as its rdma-core,
-  have none.
+  differ between them). NVIDIA's CUDA toolkit (nvcc, cuda-gdb, ...), cuDNN,
+  NCCL, TensorRT and Nsight ship no man pages at all; use `--help` and
+  [NVIDIA's docs](https://docs.nvidia.com/). The pages the NVIDIA base does
+  ship work: HPC-X's Open MPI (`man mpirun`, `man MPI_Send`), cuFile
+  (`man cufile.h`) and AWS EFA's libfabric (`man fi_info`), though `apropos`
+  doesn't know Open MPI's (they lack the NAME section it reads). NVIDIA's
+  rdma-core build (`ibv_*`, `rdma_*`) has none: Ubuntu's archive only has an
+  older rdma-core.
 
 ## Maintenance
 

@@ -31,7 +31,11 @@ FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 # copy of every file they hold into the image (about 270 MB) to restore 7
 # MB. So this stage downloads those packages and keeps only their man pages,
 # for the image to copy in. English pages only (/usr/share/man/man*).
-#   * Only Ubuntu's archive is asked: NVIDIA's packages are left alone.
+#   * Only Ubuntu's archive is asked. NVIDIA's CUDA, cuDNN, NCCL, TensorRT
+#     and Nsight packages have no man pages to restore, and the pages it
+#     ships outside /usr/share/man (Open MPI's, cuFile's) are in place
+#     already (see the OS tweaks below). Its rdma-core build (ibv_*, rdma_*)
+#     stays without: Ubuntu's archive only has an older rdma-core.
 #   * Where the archive no longer has the installed version because Ubuntu
 #     has released an update since, the update's man pages are used (updates
 #     rarely change them). The build log counts each kind.
@@ -163,11 +167,22 @@ RUN if [[ -f /etc/dpkg/dpkg.cfg.d/excludes ]]; then \
 #   apt/research.txt: cap ccache's cache (~/.cache/ccache, which meson builds
 #     fill by themselves) at 1 GB per user instead of 5 GB; `ccache -M` sets
 #     a user's own limit
+#   apt/research.txt: man-db also searches /usr/local/cuda/doc/man (cuFile's
+#     man pages, which it wouldn't find otherwise) and indexes it and AWS
+#     EFA's /opt/amazon/efa/share/man (found through PATH) for apropos and
+#     whatis. HPC-X's Open MPI pages are found through PATH too, but have no
+#     NAME sections to index.
 RUN ln -s /usr/bin/fdfind /usr/local/bin/fd && \
     printf '%s\n' \
         "# This image's limit for each user's ccache cache (ccache's default: 5 GB)." \
         '# `ccache -M SIZE` sets your own, in ~/.config/ccache/ccache.conf.' \
         'max_size = 1G' > /etc/ccache.conf && \
+    { test -f /etc/manpath.config || { echo "no /etc/manpath.config; is man-db installed?" >&2; exit 1; }; } && \
+    printf '%s\n' '' \
+        "# Added for this image: the NVIDIA base's man pages outside /usr/share/man." \
+        'MANDATORY_MANPATH /usr/local/cuda/doc/man' \
+        'MANDB_MAP /usr/local/cuda/doc/man /var/cache/man/cuda' \
+        'MANDB_MAP /opt/amazon/efa/share/man /var/cache/man/efa' >> /etc/manpath.config && \
     if dpkg -s screen >/dev/null 2>&1; then \
         chmod g-s /usr/bin/screen && chmod 1777 /var/run/screen; \
     fi && \
@@ -404,6 +419,8 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     fd --version && gh --version && rclone version && micromamba --version && \
     man -w ls bash git gh rclone > /dev/null && man -w 3 printf > /dev/null && \
     grep -q 'the stupid content tracker' <<< "$(man -P cat git 2>&1)" && \
+    man -w mpirun MPI_Send fi_info cufile.h > /dev/null && \
+    whatis cufile.h > /dev/null && whatis fi_info > /dev/null && \
     sh -n /usr/local/share/datahub/cpu-threads.sh && bash -n /usr/local/share/datahub/cpu-threads.sh && \
     [[ "$(head -n 1 /etc/bash.bashrc)" == ". /usr/local/share/datahub/cpu-threads.sh" ]] && \
     if grep -qs '^max ' /sys/fs/cgroup/cpu.max || grep -qsx -- -1 /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then \
