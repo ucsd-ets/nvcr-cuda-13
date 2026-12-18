@@ -252,6 +252,35 @@ RUN [[ "$(uname -m)" == x86_64 ]] || \
     rm -rf /tmp/mamba-build && \
     mandb -q
 
+# --- kubectl, from Kubernetes' own release site ------------------------------
+# Not Ubuntu's (or conda-forge's): dl.k8s.io is where Kubernetes publishes its
+# releases. TOOLS_KUBECTL_VERSION=stable (the default) takes whatever
+# dl.k8s.io/release/stable.txt names at build time, i.e. the latest stable
+# release; set it to a tag such as v1.35.0 to pin one. kubectl only talks to
+# API servers within one minor version of itself, so if DSMLP's cluster lags
+# far behind, pin it to the cluster's minor. The binary is checked against
+# the sha256 Kubernetes publishes next to it, and bash completion is added.
+ARG TOOLS_KUBECTL_VERSION=stable
+RUN case "$(uname -m)" in \
+        x86_64) arch=amd64 ;; \
+        aarch64) arch=arm64 ;; \
+        *) echo "kubectl: no build for $(uname -m)" >&2; exit 1 ;; \
+    esac && \
+    version="${TOOLS_KUBECTL_VERSION}" && \
+    if [[ "${version}" == stable ]]; then \
+        version="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"; \
+    fi && \
+    [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || \
+        { echo "kubectl: bad version '${version}'" >&2; exit 1; } && \
+    echo "kubectl: ${version} (${arch})" && \
+    curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl" && \
+    echo "$(curl -fsSL "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl.sha256")  /tmp/kubectl" | \
+        sha256sum -c - && \
+    install -m 755 /tmp/kubectl /usr/local/bin/kubectl && \
+    rm /tmp/kubectl && \
+    install -d /usr/share/bash-completion/completions && \
+    kubectl completion bash > /usr/share/bash-completion/completions/kubectl
+
 # --- Jupyter, in the image's Python itself -----------------------------------
 # jupyterhub-singleuser and friends at upstream's versions. They go into the
 # interpreter's own site-packages, not a venv, the way upstream's images use
@@ -402,6 +431,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     [[ "$(runuser -u "${NB_USER}" -- ccache -k max_size)" == "1.0 GB" ]] && \
     ldconfig -p | grep 'libopenblas\.so\.0 ' > /dev/null && \
     fd --version && gh --version && rclone version && micromamba --version && \
+    kubectl version --client && \
     man -w ls bash git gh rclone > /dev/null && man -w 3 printf > /dev/null && \
     grep -q 'the stupid content tracker' <<< "$(man -P cat git 2>&1)" && \
     sh -n /usr/local/share/datahub/cpu-threads.sh && bash -n /usr/local/share/datahub/cpu-threads.sh && \

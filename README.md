@@ -9,6 +9,7 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
 | For research code: gdb, valgrind, meson and ninja, OpenBLAS/LAPACKE, FFTW, GSL, Eigen, SuiteSparse, TBB, Boost, HDF5/NetCDF tools, GMP/MPFR, GoogleTest/Catch2/benchmark, fmt/spdlog, protobuf, ripgrep, fd, GNU parallel, shellcheck, hyperfine, ..., and man pages | Ubuntu packages listed in [`apt/research.txt`](apt/research.txt); meson from PyPI, in the image's Python |
 | `micromamba` (conda environments), `gh`, `rclone` | [conda-forge](https://conda-forge.org/), pinned in the Dockerfile ([below](#conda-environments-micromamba)) |
+| `kubectl` | Kubernetes' release site ([dl.k8s.io](https://kubernetes.io/releases/download/)), latest stable at build time, in `/usr/local/bin` |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
 | `mkvenv` | Makes venvs that reuse the image's packages ([below](#python-packages-make-a-venv-with-mkvenv)) |
@@ -297,6 +298,10 @@ any of them yourself to override it
   are in conda-forge's
   [repodata](https://conda.anaconda.org/conda-forge/linux-64/repodata.json)),
   `TOOLS_GH_VERSION` and `TOOLS_RCLONE_VERSION` (conda-forge versions).
+- **kubectl:** `TOOLS_KUBECTL_VERSION`. The default, `stable`, takes the
+  latest stable release at each build (checked against Kubernetes' sha256);
+  set a tag such as `v1.35.0` to pin it, e.g. to stay within one minor
+  version of the cluster.
 - **Python:** `PYTHON_VERSION`; see above before changing the minor version.
 - **PyTorch:** `TORCH_VERSION`, `TORCHVISION_VERSION`, `TORCHAUDIO_VERSION`.
   They move together with `BASE_IMAGE`; see below.
