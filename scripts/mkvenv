@@ -20,7 +20,7 @@ they no longer match (the venv is used on a different or updated image),
 every Python started from the venv stops with an error saying how to fix it,
 and so do uv commands that use it. Set MKVENV_NO_CHECK=1 to run anyway.
 Every such message names the image the venv was set up on and the one now
-running: each image's build writes its name to /usr/local/share/datahub/image,
+running: each image's build writes its name to /usr/local/share/parasol/image,
 and mkvenv copies it into PATH/.mkvenv-image (first= the image mkvenv first set
 the venv up on, last= the one its stubs come from).
 A Jupyter kernel can't show that error (it goes to the server's log, and the
@@ -52,7 +52,7 @@ import zlib
 from importlib import metadata
 
 MARK = "mkvenv-stub"
-IMAGE_FILE = "/usr/local/share/datahub/image"  # one line, written by the image's build
+IMAGE_FILE = "/usr/local/share/parasol/image"  # one line, written by the image's build
 RECORD = ".mkvenv-image"  # in the venv: first=IMAGE (set up on), last=IMAGE (stubs from)
 LAUNCHER = """#!{python}
 import sys

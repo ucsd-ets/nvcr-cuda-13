@@ -1,4 +1,4 @@
-# CUDA image for UC San Diego DataHub/DSMLP.
+# CUDA image for UC San Diego PARASOL.
 #
 #   * Base: NVIDIA's CUDA Deep Learning image. NVIDIA installs (and licenses)
 #     the CUDA toolkit with nvcc, cuDNN, NCCL, TensorRT and the multi-node
@@ -115,7 +115,7 @@ COPY apt/ /tmp/build/apt/
 
 # The final package list and the upstream versions this image follows
 # (Jupyter's, and pandas', statsmodels', bottleneck's and numexpr's) are kept
-# in /usr/local/share/datahub/ for reference. The build fails if apt would
+# in /usr/local/share/parasol/ for reference. The build fails if apt would
 # change or remove any package NVIDIA (or its networking vendors) installed.
 #
 # Man pages: the base image's own packages get theirs from the manpages stage
@@ -131,25 +131,25 @@ RUN if [[ -f /etc/dpkg/dpkg.cfg.d/excludes ]]; then \
     if [[ "$(dpkg-divert --truename /usr/bin/man)" != /usr/bin/man ]]; then \
         rm -f /usr/bin/man && dpkg-divert --quiet --remove --rename /usr/bin/man; \
     fi && \
-    mkdir -p /usr/local/share/datahub && \
+    mkdir -p /usr/local/share/parasol && \
     python3 -I /tmp/build/extract_upstream.py \
         --dockerfile /tmp/upstream/datascience-notebook.Dockerfile \
         --dockerfile /tmp/upstream/scipy-ml-notebook.Dockerfile \
         --extra /tmp/build/apt/extra.txt \
         --extra /tmp/build/apt/research.txt \
         --exclude /tmp/build/apt/exclude.txt \
-        --apt-out /usr/local/share/datahub/apt-packages.txt \
+        --apt-out /usr/local/share/parasol/apt-packages.txt \
         --arg JUPYTERHUB_VERSION --arg JUPYTERSERVER_VERSION \
         --arg JUPYTERLAB_VERSION --arg NOTEBOOK_VERSION \
         --arg PANDAS_VERSION --arg STATSMODELS_VERSION \
         --arg BOTTLENECK_VERSION --arg NUMEXPR_VERSION \
-        --args-out /usr/local/share/datahub/upstream-versions.env \
+        --args-out /usr/local/share/parasol/upstream-versions.env \
         --check-arg "PYTHON_VERSION=python-${PYTHON_VERSION}" && \
-    echo "UPSTREAM_REF=${UPSTREAM_REF}" >> /usr/local/share/datahub/upstream-versions.env && \
+    echo "UPSTREAM_REF=${UPSTREAM_REF}" >> /usr/local/share/parasol/upstream-versions.env && \
     dpkg-query -W -f '${Package}=${Version}\t${Maintainer}\n' | \
         awk -F'\t' 'tolower($2) !~ /ubuntu/ {print $1}' | sort > /tmp/vendor-packages && \
     apt-get update && \
-    xargs -a /usr/local/share/datahub/apt-packages.txt \
+    xargs -a /usr/local/share/parasol/apt-packages.txt \
         apt-get install -y --no-install-recommends && \
     if [[ -s /tmp/vendor-packages ]]; then \
         dpkg-query -W -f '${Package}=${Version}\n' $(cut -d= -f1 /tmp/vendor-packages) | sort | \
@@ -261,7 +261,7 @@ RUN [[ "$(uname -m)" == x86_64 ]] || \
 # releases. TOOLS_KUBECTL_VERSION=stable (the default) takes whatever
 # dl.k8s.io/release/stable.txt names at build time, i.e. the latest stable
 # release; set it to a tag such as v1.35.0 to pin one. kubectl only talks to
-# API servers within one minor version of itself, so if DSMLP's cluster lags
+# API servers within one minor version of itself, so if PARASOL's cluster lags
 # far behind, pin it to the cluster's minor. The binary is checked against
 # the sha256 Kubernetes publishes next to it, and bash completion is added.
 ARG TOOLS_KUBECTL_VERSION=stable
@@ -326,7 +326,7 @@ ARG NVITOP_VERSION=1.7.2
 ARG NSIGHT_EXT_VERSION=0.7.1
 ARG NVTX_VERSION=0.2.17
 ARG MESON_VERSION=1.12.1
-RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
+RUN set -a && . /usr/local/share/parasol/upstream-versions.env && set +a && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages \
         "jupyterhub==${JUPYTERHUB_VERSION}" \
@@ -353,14 +353,14 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
 # failing the build, if the base's libraries are older than torch's pins, e.g.
 # after bumping TORCH_VERSION without BASE_IMAGE. mkvenv copies the
 # placeholders into users' venvs along with every other package; the wheels
-# stay in /usr/local/share/datahub/wheels for plain venvs, which can opt in
+# stay in /usr/local/share/parasol/wheels for plain venvs, which can opt in
 # with --find-links. (torchaudio has no release after 2.11; 2.11.1 accepts
 # torch>=2.11.)
 ARG TORCH_VERSION=2.14.1
 ARG TORCHVISION_VERSION=0.29.1
 ARG TORCHAUDIO_VERSION=2.11.1
 COPY scripts/make_system_stubs.py /tmp/build/
-RUN wheels=/usr/local/share/datahub/wheels && \
+RUN wheels=/usr/local/share/parasol/wheels && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages --no-deps \
         "torch==${TORCH_VERSION}" && \
@@ -379,7 +379,7 @@ RUN wheels=/usr/local/share/datahub/wheels && \
 # work, NLP and deep learning with PyTorch, without TensorFlow (that file says
 # what else is left out and why). They go into the image's Python like
 # Jupyter and PyTorch, so the default kernel has them and mkvenv venvs reuse
-# them. The list stays in /usr/local/share/datahub/ for reference.
+# them. The list stays in /usr/local/share/parasol/ for reference.
 #   * pandas, statsmodels, bottleneck and numexpr are at upstream's versions,
 #     read from its Dockerfile like the Jupyter versions.
 #   * ipywidgets (with jupyterlab_widgets), ipympl and plotly are pinned:
@@ -396,8 +396,8 @@ ARG IPYWIDGETS_VERSION=8.1.8
 ARG JUPYTERLAB_WIDGETS_VERSION=3.0.16
 ARG IPYMPL_VERSION=0.10.0
 ARG PLOTLY_VERSION=7.2.0
-COPY python/requirements.txt /usr/local/share/datahub/python-requirements.txt
-RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
+COPY python/requirements.txt /usr/local/share/parasol/python-requirements.txt
+RUN set -a && . /usr/local/share/parasol/upstream-versions.env && set +a && \
     constraints=/tmp/build/python-constraints.txt && \
     { uv pip freeze --python /usr/local/bin/python3 | grep -E '^[^=]+==[^=]+\+system$' > "${constraints}" || \
         { echo "no +system placeholders installed to keep (see the PyTorch step)" >&2; exit 1; }; } && \
@@ -424,9 +424,9 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
         "plotly==${PLOTLY_VERSION}" >> "${constraints}" && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages \
-        --find-links /usr/local/share/datahub/wheels \
+        --find-links /usr/local/share/parasol/wheels \
         --constraint "${constraints}" \
-        -r /usr/local/share/datahub/python-requirements.txt && \
+        -r /usr/local/share/parasol/python-requirements.txt && \
     uv pip check --python /usr/local/bin/python3
 
 # --- Commands, the read-only marker, and mkvenv ------------------------------
@@ -458,7 +458,7 @@ RUN scripts="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts")
 ADD --chmod=644 ${UPSTREAM_URL}/datascience-notebook/scripts/jupyter_server_config.py /etc/jupyter/jupyter_server_config.py
 ADD --chmod=755 ${UPSTREAM_URL}/scipy-ml-notebook/run_jupyter.sh /run_jupyter.sh
 COPY --chmod=755 scripts/start-notebook.sh /usr/local/bin/start-notebook.sh
-COPY --chmod=644 scripts/cpu-threads.sh /usr/local/share/datahub/cpu-threads.sh
+COPY --chmod=644 scripts/cpu-threads.sh /usr/local/share/parasol/cpu-threads.sh
 
 # Bash prompt: show $USER instead of the passwd name. Clusters that force a
 # run-as UID write a passwd entry named after the UID ("108"), so \u renders
@@ -474,13 +474,13 @@ RUN for rc in /etc/bash.bashrc /etc/skel/.bashrc "/home/${NB_USER}/.bashrc"; do 
         grep -q '\\u@' "${rc}" || { echo "no \\u@ prompt in ${rc}" >&2; exit 1; }; \
         sed -i 's/\\u@/${USER:-\\u}@/g' "${rc}"; \
     done && \
-    sed -i '1i . /usr/local/share/datahub/cpu-threads.sh' /etc/bash.bashrc && \
+    sed -i '1i . /usr/local/share/parasol/cpu-threads.sh' /etc/bash.bashrc && \
     printf '%s\n' '' \
         '# micromamba activate/deactivate without `micromamba shell init`' \
         'eval "$(/usr/local/bin/micromamba shell hook -s bash)"' >> /etc/bash.bashrc
 
 # --- The image's name, for mkvenv ------------------------------------------
-# One line in /usr/local/share/datahub/image naming this build. mkvenv records
+# One line in /usr/local/share/parasol/image naming this build. mkvenv records
 # it in each venv and shows it, next to the running image's, whenever a venv
 # doesn't match the image. The image can't know its own digest, so this is the
 # tag and commit CI passes in (.github/workflows/docker.yml); a local build
@@ -490,7 +490,7 @@ ARG IMAGE_REF=
 ARG IMAGE_REVISION=
 RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
     if [[ -n "${IMAGE_REVISION}" ]]; then info="git ${IMAGE_REVISION:0:12}, ${info}"; fi && \
-    echo "${IMAGE_REF:-local build} (${info})" > /usr/local/share/datahub/image
+    echo "${IMAGE_REF:-local build} (${info})" > /usr/local/share/parasol/image
 
 # Smoke test, then drop root. As jovyan: a JupyterLab server starts, with the
 # read-only extension manager and no traceback (in a throwaway HOME, so no
@@ -501,7 +501,7 @@ RUN info="built $(date -u +%Y-%m-%dT%H:%MZ)" && \
 # image package as installed (uv accepts the image's torch offline) and
 # imports them.
 RUN rm -rf /tmp/upstream /tmp/build && \
-    [[ -s /usr/local/share/datahub/image ]] && \
+    [[ -s /usr/local/share/parasol/image ]] && \
     jupyterhub-singleuser --version && \
     jupyter lab --version && \
     python3 -c "import ipykernel, jupyterhub.singleuser" && \
@@ -527,8 +527,8 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     kubectl version --client && \
     man -w ls bash git gh rclone > /dev/null && man -w 3 printf > /dev/null && \
     grep -q 'the stupid content tracker' <<< "$(man -P cat git 2>&1)" && \
-    sh -n /usr/local/share/datahub/cpu-threads.sh && bash -n /usr/local/share/datahub/cpu-threads.sh && \
-    [[ "$(head -n 1 /etc/bash.bashrc)" == ". /usr/local/share/datahub/cpu-threads.sh" ]] && \
+    sh -n /usr/local/share/parasol/cpu-threads.sh && bash -n /usr/local/share/parasol/cpu-threads.sh && \
+    [[ "$(head -n 1 /etc/bash.bashrc)" == ". /usr/local/share/parasol/cpu-threads.sh" ]] && \
     if grep -qs '^max ' /sys/fs/cgroup/cpu.max || grep -qsx -- -1 /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then \
         env -u OMP_NUM_THREADS -u OPENBLAS_NUM_THREADS -u MKL_NUM_THREADS bash -euc \
             '[[ -z "${OMP_NUM_THREADS+x}${OPENBLAS_NUM_THREADS+x}${MKL_NUM_THREADS+x}" ]]'; \
@@ -581,7 +581,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
         mkvenv /tmp/mkvenv-smoke; \
         /tmp/mkvenv-smoke/bin/python -c 'import _mkvenv_check as c, torch, ipykernel; assert c.fresh()'; \
-        grep -qxF \"last=\$(cat /usr/local/share/datahub/image)\" /tmp/mkvenv-smoke/.mkvenv-image; \
+        grep -qxF \"last=\$(cat /usr/local/share/parasol/image)\" /tmp/mkvenv-smoke/.mkvenv-image; \
         uv pip install --offline --python /tmp/mkvenv-smoke/bin/python 'torch==${TORCH_VERSION}'; \
         test \$(ls -d ${site}/*.dist-info | wc -l) -eq \
              \$(grep -l mkvenv-stub /tmp/mkvenv-smoke/lib/python3*/site-packages/*.dist-info/INSTALLER | wc -l)" && \
