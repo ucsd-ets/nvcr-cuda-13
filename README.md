@@ -199,9 +199,10 @@ already satisfies downloads nothing. Asking for a different version installs a
 real copy into the venv, which then wins over the image's.
 
 **After an image update** the stubs no longer match the image. Jupyter
-kernels and `source ~/venvs/myproject/bin/activate` notice and rerun mkvenv by
-themselves. Anything else started from the venv (`python`, `uv`) stops with a
-message saying to run `mkvenv ~/venvs/myproject`. `MKVENV_NO_CHECK=1` skips
+kernels, `source ~/venvs/myproject/bin/activate` and uv (`uv pip`, `uv add`,
+`uv sync`, `uv run`) notice and rerun mkvenv by themselves. Anything else
+started from the venv (its `python`, or a command installed in it) stops with
+a message saying to run `mkvenv ~/venvs/myproject`. `MKVENV_NO_CHECK=1` skips
 the check. Each of these messages names the image the venv was set up on and
 the image now running, e.g.
 
@@ -341,7 +342,9 @@ any of them yourself to override it
   `cuda-dl-base` monthly as `YY.MM-cudaX.Y-devel-ubuntu24.04`. Newer releases
   also carry Ubuntu security updates.
 - **uv:** `UV_VERSION`. The build uses uv's preview `python install --default`;
-  recheck it when bumping.
+  recheck it when bumping. mkvenv's image check under uv depends on how uv
+  caches what it knows about a venv's Python; the build's smoke test fails if
+  a new uv changes that, and the Dockerfile's comment there says what to do.
 - **Research packages:** [`apt/research.txt`](apt/research.txt). They go
   through the same check as upstream's: the build fails if one would change
   a package NVIDIA installed. meson is `MESON_VERSION`, from PyPI.
