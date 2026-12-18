@@ -79,3 +79,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Written into the image for mkvenv to name it (see the Dockerfile).
+          build-args: |
+            IMAGE_REF=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+            IMAGE_REVISION=${{ github.sha }}

@@ -180,7 +180,19 @@ real copy into the venv, which then wins over the image's.
 kernels and `source ~/venvs/myproject/bin/activate` notice and rerun mkvenv by
 themselves. Anything else started from the venv (`python`, `uv`) stops with a
 message saying to run `mkvenv ~/venvs/myproject`. `MKVENV_NO_CHECK=1` skips
-the check.
+the check. Each of these messages names the image the venv was set up on and
+the image now running, e.g.
+
+```
+mkvenv:   venv set up on:  ghcr.io/ucsd-ets/nvcr-cuda-13:20261201v1 (git 1a2b3c4d5e6f, built 2026-12-01T18:04Z)
+mkvenv:   image running:   ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 (git 69642e3abcde, built 2026-12-17T21:30Z)
+```
+
+The running image's name is in `/usr/local/share/datahub/image` (CI writes the
+tag and commit it built; a local build says `local build`). The venv keeps
+its copy in `~/venvs/myproject/.mkvenv-image`: `first=` is the image mkvenv
+first set it up on, `last=` the one its stubs come from. Venvs made before
+mkvenv recorded this show `unknown` until mkvenv next runs on them.
 
 Things to know:
 
