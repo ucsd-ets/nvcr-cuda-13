@@ -151,7 +151,12 @@ environment, since JupyterLab extensions can't be added from a venv:
   daemon, which PARASOL doesn't give you. The `nvtx` package it needs is
   preinstalled.
 
-What they can't show, on any Kubernetes cluster:
+Both Nsight tools work on PARASOL, Nsight Compute included: the cluster lets
+users read GPU performance counters, which `ncu` needs. On a cluster that
+reserves them for admins, `ncu` stops with `ERR_NVGPUCTRPERM`; Nsight Systems
+timelines work either way.
+
+What the dashboards and `nvitop` can't show, on any Kubernetes cluster:
 
 - **MIG slices:** NVIDIA's driver doesn't report utilization for one MIG
   instance, so utilization charts stay empty or read N/A. Memory still works.
@@ -159,9 +164,6 @@ What they can't show, on any Kubernetes cluster:
   including other users' work.
 - **Process lists:** the container can't see GPU processes, so `nvitop`'s
   process panel is mostly empty. Per-device numbers are fine.
-- **Nsight Compute** (`ncu`) needs access to GPU performance counters, which
-  clusters usually reserve for admins (`ERR_NVGPUCTRPERM`). Nsight Systems
-  timelines work without it.
 
 ### Python packages: make a venv with mkvenv
 
@@ -317,9 +319,11 @@ any of them yourself to override it
   1.3 GB (the research packages about 0.5 GB of that), Jupyter 0.3 GB and
   micromamba with gh and rclone 0.17 GB. Docker's default image store keeps
   the compressed layers too, so locally the image takes about 24 GB of disk.
-- **PyTorch on GPUs** hasn't been tested yet; the build environment has no
-  GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
-  a PARASOL node.
+- **Tested on PARASOL GPUs:** eight RTX PRO 6000 Blackwells, and four A30s
+  as two NVLink pairs. CI builds without a GPU, so GPU behavior is checked
+  on the cluster. After bumping `BASE_IMAGE` or PyTorch, rerun the
+  [multi-GPU check](#testing-on-gpus) on a PARASOL node before tagging the
+  image for users.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
 - **ccache:** meson builds go through ccache by themselves, which keeps
