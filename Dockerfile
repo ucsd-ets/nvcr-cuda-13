@@ -452,6 +452,13 @@ RUN scripts="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts")
         '  uv venv ~/venvs/NAME    (an empty venv)' \
         '  then: source ~/venvs/NAME/bin/activate' > "${marker}"
 
+# Keep packages in ~/.local/lib/pythonX.Y/site-packages (left in persistent
+# home directories by older images or `pip install --user` elsewhere) off
+# sys.path, so they can't shadow the image's packages. Applies to the image's
+# Python, to mkvenv venvs (which see the image's site-packages) and to
+# micromamba environments.
+ENV PYTHONNOUSERSITE=1
+
 # Upstream's Jupyter server settings, and the launcher the upstream GPU image
 # ships at /run_jupyter.sh. (/etc/jupyter must exist beforehand: if ADD
 # --chmod creates it, the directory gets mode 644 and users can't enter it.)
