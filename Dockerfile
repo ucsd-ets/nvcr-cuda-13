@@ -160,7 +160,14 @@ RUN if [[ -f /etc/dpkg/dpkg.cfg.d/excludes ]]; then \
 #   scipy-ml-notebook: libncurses.so.5 / libtinfo.so.5 compat links (Stata 17)
 #   jupyter/docker-stacks: en_US.UTF-8 locale
 #   apt/research.txt: Ubuntu names fd-find's command fdfind; link it as fd
+#   apt/research.txt: cap ccache's cache (~/.cache/ccache, which meson builds
+#     fill by themselves) at 1 GB per user instead of 5 GB; `ccache -M` sets
+#     a user's own limit
 RUN ln -s /usr/bin/fdfind /usr/local/bin/fd && \
+    printf '%s\n' \
+        "# This image's limit for each user's ccache cache (ccache's default: 5 GB)." \
+        '# `ccache -M SIZE` sets your own, in ~/.config/ccache/ccache.conf.' \
+        'max_size = 1G' > /etc/ccache.conf && \
     if dpkg -s screen >/dev/null 2>&1; then \
         chmod g-s /usr/bin/screen && chmod 1777 /var/run/screen; \
     fi && \
@@ -387,6 +394,7 @@ RUN rm -rf /tmp/upstream /tmp/build && \
     done && \
     nvitop --version && \
     gdb --version > /dev/null && valgrind --version > /dev/null && \
+    [[ "$(runuser -u "${NB_USER}" -- ccache -k max_size)" == "1.0 GB" ]] && \
     ldconfig -p | grep 'libopenblas\.so\.0 ' > /dev/null && \
     fd --version && gh --version && rclone version && micromamba --version && \
     man -w ls bash git > /dev/null && man -w 3 printf > /dev/null && \

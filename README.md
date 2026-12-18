@@ -273,6 +273,10 @@ any of them yourself to override it
   a DSMLP node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
+- **ccache:** meson builds go through ccache by themselves, which keeps
+  compiled objects in `~/.cache/ccache`, up to 1 GB per user here (ccache's
+  own default is 5 GB). `ccache -C` empties it; `ccache -M 2G` sets your own
+  limit.
 - **Man pages** of the base image's own Ubuntu packages come from Ubuntu's
   current update where the base has an older version (man pages rarely
   differ between them). Packages NVIDIA built itself, such as its rdma-core,
