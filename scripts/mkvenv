@@ -1,0 +1,292 @@
+#!/usr/bin/env -S python3 -IS
+"""mkvenv: make a venv that reuses everything installed in the image's Python.
+
+    mkvenv PATH
+
+Creates PATH with --system-site-packages, then adds a metadata-only stub of
+every package in the image's site-packages: its .dist-info metadata and
+command-line launchers, but no code. uv and pip then see the image's packages
+as installed in the venv at the image's versions. An install the image already
+satisfies downloads nothing. An install that needs a different version
+replaces that package's stub with a real copy inside the venv. The image is
+never modified.
+
+On an existing venv built on this interpreter (for example a project .venv
+that uv created by itself) it turns on system site packages and brings the
+stubs up to date. Packages the venv installed for real are left alone.
+
+Image check: the venv records which image packages it was stubbed from. If
+they no longer match (the venv is used on a different or updated image),
+every Python started from the venv stops with an error saying how to fix it,
+and so do uv commands that use it. Set MKVENV_NO_CHECK=1 to run anyway.
+A Jupyter kernel can't show that error (it goes to the server's log, and the
+notebook only sees the kernel die), so a kernel instead reruns mkvenv on the
+venv and starts; it stops as above only if that fails.
+`source PATH/bin/activate` (bash/zsh) instead updates the stubs by rerunning
+mkvenv, and says so if the venv's Python is missing from this image.
+
+Install with the image's interpreter in the shebang, keeping -IS so the check
+can't block mkvenv itself, e.g. #!/opt/conda/bin/python3 -IS
+
+Notes:
+  * A plain `uv sync` deletes stubs for packages the project doesn't list;
+    use `uv sync --inexact`, or rerun mkvenv afterwards.
+  * Packages installed for real in the venv were built against whichever
+    image was current then; reinstall them if they break after a switch.
+  * importlib.metadata.files() for a stubbed package lists only the stub.
+"""
+import fcntl
+import glob
+import inspect
+import os
+import re
+import shutil
+import site
+import subprocess
+import sys
+import zlib
+from importlib import metadata
+
+MARK = "mkvenv-stub"
+LAUNCHER = """#!{python}
+import sys
+from {module} import {head}
+if __name__ == "__main__":
+    sys.exit({attr}())
+"""
+CHECK_MODULE = '''"""Added by mkvenv: stop if this venv's stubs don't match the image's packages."""
+import os
+import sys
+import zlib
+
+DIRS = {dirs!r}
+EXPECTED = {expected!r}
+VENV = {venv!r}
+MKVENV = {mkvenv!r}
+
+{fingerprint}
+
+def fresh():
+    return fingerprint(DIRS) == EXPECTED
+
+
+def _refresh():
+    # Started by Jupyter (jupyter_client sets JPY_PARENT_PID): update the stubs rather than
+    # die where nobody can read why. mkvenv's output goes to stderr, i.e. the server's log.
+    import subprocess
+    try:
+        r = subprocess.run([MKVENV, VENV], stdin=subprocess.DEVNULL, stdout=2, stderr=2,
+                           timeout=600, env=dict(os.environ, MKVENV_NO_CHECK="1", VIRTUAL_ENV=VENV))
+    except Exception:
+        return False
+    return r.returncode == 0
+
+
+def _check():
+    if os.environ.get("MKVENV_NO_CHECK"):
+        return
+    try:
+        ok = fresh()
+    except Exception:
+        return  # never break Python over a bug in this check
+    if not ok and "JPY_PARENT_PID" in os.environ and _refresh():
+        return
+    if not ok:
+        sys.stderr.write(
+            "mkvenv: %s doesn't match this container image's Python packages "
+            "(it was set up on a different or older image).\\n"
+            "mkvenv: fix it with: mkvenv %s   (or set MKVENV_NO_CHECK=1 to run anyway)\\n" % (VENV, VENV))
+        sys.stderr.flush()
+        os._exit(3)
+
+
+_check()
+'''
+ACTIVATE_HOOK = """
+# >>> mkvenv image check >>>
+MKVENV_NO_CHECK=1 "$VIRTUAL_ENV/bin/python" -c 'import sys, _mkvenv_check as c; sys.exit(0 if c.fresh() else 3)' 2>/dev/null
+case $? in
+    0) ;;
+    3) if command -v mkvenv >/dev/null 2>&1; then
+           echo "mkvenv: this container image's packages differ from the ones $VIRTUAL_ENV was set up with; updating it" >&2
+           mkvenv "$VIRTUAL_ENV" >&2
+       else
+           echo "mkvenv: this container image's packages differ from the ones $VIRTUAL_ENV was set up with, so its Python will refuse to start" >&2
+       fi ;;
+    126|127) echo "mkvenv: $VIRTUAL_ENV was built on a Python this image doesn't have; recreate it: mv $VIRTUAL_ENV $VIRTUAL_ENV.old && mkvenv $VIRTUAL_ENV" >&2 ;;
+    *) echo "mkvenv: couldn't check $VIRTUAL_ENV against this image" >&2 ;;
+esac
+# <<< mkvenv image check <<<
+"""
+
+
+def norm(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def fingerprint(dirs):
+    names = []
+    for d in dirs:
+        try:
+            names += sorted(n for n in os.listdir(d) if n.endswith((".dist-info", ".egg-info")))
+        except OSError:
+            names.append("missing " + d)
+    return "%08x" % zlib.crc32("\n".join(names).encode())
+
+
+def dists(paths):
+    found = {}
+    for d in metadata.distributions(path=paths):
+        name = d.metadata["Name"]
+        if name and norm(name) not in found:  # first on the path wins, as for imports
+            found[norm(name)] = d
+    return found
+
+
+def is_stub(dist):
+    return (dist.read_text("INSTALLER") or "").strip() == MARK
+
+
+def metadata_text(dist):
+    meta = dist.read_text("METADATA") or dist.read_text("PKG-INFO") or ""
+    if "\nRequires-Dist:" not in meta and dist.requires:
+        # .egg-info keeps dependencies in requires.txt; move them into the headers
+        head, sep, body = meta.partition("\n\n")
+        meta = head.rstrip("\n") + "".join(f"\nRequires-Dist: {r}" for r in dist.requires)
+        meta += sep + body if sep else "\n"
+    return meta
+
+
+def stub(dist, purelib, scripts, python):
+    name = dist.metadata["Name"]
+    info = f"{re.sub(r'[-_.]+', '_', name)}-{dist.version}.dist-info"
+    os.makedirs(os.path.join(purelib, info), exist_ok=True)
+    files = {"METADATA": metadata_text(dist), "INSTALLER": MARK + "\n"}
+    for f in ("WHEEL", "entry_points.txt", "top_level.txt"):
+        text = dist.read_text(f)
+        if text is not None:
+            files[f] = text
+    record = []
+    for f, text in files.items():
+        with open(os.path.join(purelib, info, f), "w") as fh:
+            fh.write(text)
+        record.append(f"{info}/{f}")
+    for ep in dist.entry_points:
+        m = re.match(r"\s*([\w.]+)\s*:\s*([\w.]+)", ep.value)
+        target = os.path.join(scripts, ep.name)
+        if ep.group not in ("console_scripts", "gui_scripts") or not m or os.path.lexists(target):
+            continue
+        module, attr = m.groups()
+        with open(target, "w") as fh:
+            fh.write(LAUNCHER.format(python=python, module=module, head=attr.split(".")[0], attr=attr))
+        os.chmod(target, 0o755)
+        record.append(os.path.relpath(target, purelib))
+    record.append(f"{info}/RECORD")
+    with open(os.path.join(purelib, info, "RECORD"), "w") as fh:
+        fh.writelines(f"{r},,\n" for r in record)
+
+
+def unstub(dist, venv):
+    for f in dist.files or ():
+        path = os.path.realpath(dist.locate_file(f))
+        if path.startswith(venv + os.sep) and os.path.isfile(path):
+            os.remove(path)
+    shutil.rmtree(str(dist._path), ignore_errors=True)
+
+
+def enable_system_site(venv):
+    cfg = os.path.join(venv, "pyvenv.cfg")
+    with open(cfg) as fh:
+        text = fh.read()
+    new = re.sub(r"(?m)^(include-system-site-packages\s*=\s*)\w+", r"\g<1>true", text)
+    if "include-system-site-packages" not in new:
+        new = new.rstrip("\n") + "\ninclude-system-site-packages = true\n"
+    if new != text:
+        with open(cfg, "w") as fh:
+            fh.write(new)
+
+
+def install_check(venv, purelib, image_dirs):
+    source = CHECK_MODULE.format(dirs=image_dirs, expected=fingerprint(image_dirs), venv=venv,
+                                 mkvenv=os.path.realpath(sys.argv[0]),
+                                 fingerprint=inspect.getsource(fingerprint))
+    with open(os.path.join(purelib, "_mkvenv_check.py"), "w") as fh:
+        fh.write(source)
+    for pyc in glob.glob(os.path.join(purelib, "__pycache__", "_mkvenv_check.*.pyc")):
+        os.remove(pyc)  # same size, maybe same mtime: don't let Python reuse the old one
+    with open(os.path.join(purelib, "_mkvenv_check.pth"), "w") as fh:
+        fh.write("import _mkvenv_check\n")
+    activate = os.path.join(venv, "bin", "activate")
+    if os.path.exists(activate):
+        with open(activate) as fh:
+            hooked = "mkvenv image check" in fh.read()
+        if not hooked:
+            with open(activate, "a") as fh:
+                fh.write(ACTIVATE_HOOK)
+
+
+def update(venv, python, purelib, scripts):
+    enable_system_site(venv)
+    image_dirs = [d for d in site.getsitepackages([sys.base_prefix]) if os.path.isdir(d)]
+    image = dists(image_dirs)
+    own = dists([purelib])
+    removed = 0
+    for name, d in list(own.items()):
+        if is_stub(d) and (name not in image or image[name].version != d.version):
+            unstub(d, venv)
+            del own[name]
+            removed += 1
+    added = 0
+    for name, d in sorted(image.items()):
+        if name not in own:
+            stub(d, purelib, scripts, python)
+            added += 1
+    install_check(venv, purelib, image_dirs)
+    real = sorted(f"{n}=={d.version}" for n, d in own.items() if not is_stub(d) and n in image)
+    print(f"mkvenv: {venv}: stubbed {added} image packages" + (f", removed {removed} stale stubs" if removed else ""))
+    if real:
+        print(f"mkvenv: the venv's own versions win over the image's for: {', '.join(real)}")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        sys.exit("usage: mkvenv PATH")
+    venv = os.path.realpath(sys.argv[1])
+    base_python = getattr(sys, "_base_executable", sys.executable)
+    if not os.path.exists(os.path.join(venv, "pyvenv.cfg")):
+        if os.path.exists(venv) and os.listdir(venv):
+            sys.exit(f"mkvenv: {venv} exists and is not a venv")
+        subprocess.run([base_python, "-m", "venv", "--system-site-packages", "--without-pip", venv],
+                       check=True)
+    python = os.path.join(venv, "bin", "python")
+    probe = ("import sys, sysconfig; p = sysconfig.get_paths(); "
+             "print(sys.base_prefix, '%d.%d' % sys.version_info[:2], p['purelib'], p['scripts'], sep='\\n')")
+    try:  # with site (it's what points sys.prefix at the venv), minus the venv's image check
+        base, version, purelib, scripts = subprocess.run(
+            [python, "-I", "-c", probe], capture_output=True, text=True, check=True,
+            env=dict(os.environ, MKVENV_NO_CHECK="1")).stdout.splitlines()
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit(f"mkvenv: {venv}'s Python doesn't run on this image; recreate it: "
+                 f"mv {venv} {venv}.old && mkvenv {venv}")
+    for d in (purelib, scripts):
+        if not os.path.realpath(d).startswith(venv + os.sep):
+            sys.exit(f"mkvenv: {d} isn't inside {venv}; refusing to write there")
+    want = "%d.%d" % sys.version_info[:2]
+    if (os.path.realpath(base), version) != (os.path.realpath(sys.base_prefix), want):
+        sys.exit(f"mkvenv: {venv} runs Python {version} from {base}, "
+                 f"not the image's Python {want} from {sys.base_prefix}")
+    try:
+        with open(os.path.join(venv, ".mkvenv.lock"), "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            except OSError:
+                pass  # no locking on this filesystem: carry on unserialized
+            update(venv, python, purelib, scripts)
+    except OSError as e:
+        sys.exit(f"mkvenv: can't update {venv}: {e}")
+    if os.path.realpath(os.environ.get("VIRTUAL_ENV", "/")) != venv:
+        print(f"mkvenv: activate with: source {venv}/bin/activate")
+
+
+if __name__ == "__main__":
+    main()

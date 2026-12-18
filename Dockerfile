@@ -7,11 +7,13 @@
 #     datascience-notebook and scipy-ml-notebook images apt-get install, read
 #     from their Dockerfiles at build time, plus apt/extra.txt, minus
 #     apt/exclude.txt. Upstream changes arrive with the next build.
-#   * Python: a uv-managed CPython under /usr/local, read-only to users, runs
-#     jupyterhub-singleuser at upstream's Jupyter versions. Users create their
-#     own environments with `uv venv`.
-#   * PyTorch (default kernel): official pip wheels running on the base's
-#     NVIDIA libraries instead of their own copies, via placeholder packages.
+#   * Python: a uv-managed CPython under /usr/local, read-only to users. Its
+#     own site-packages holds the Jupyter stack (upstream's versions) and
+#     PyTorch, the way upstream's images use /opt/conda, and its commands are
+#     linked into /usr/local/bin. Users make venvs with mkvenv, which reuses
+#     the image's packages, or start empty ones with `uv venv`.
+#   * PyTorch: official pip wheels running on the base's NVIDIA libraries
+#     instead of their own copies, via placeholder packages.
 
 ARG BASE_IMAGE=nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04
 ARG UV_VERSION=0.13.17
@@ -111,24 +113,25 @@ ENV NB_USER=${NB_USER} \
     NB_UID=${NB_UID} \
     NB_GID=${NB_GID}
 
-# --- Jupyter -----------------------------------------------------------------
-# jupyterhub-singleuser and friends at upstream's versions, in a venv under
-# /usr/local that users can read but not change. It also provides the default
+# --- Jupyter, in the image's Python itself -----------------------------------
+# jupyterhub-singleuser and friends at upstream's versions. They go into the
+# interpreter's own site-packages, not a venv, the way upstream's images use
+# /opt/conda: a venv's system site packages are always its base interpreter's,
+# and mkvenv builds users' venvs on exactly that. It also provides the default
 # "Python 3 (ipykernel)" kernel; users register their own venvs as kernels.
+# uv marks its Python as externally managed (PEP 668), hence
+# --break-system-packages here; the marker stays, reworded, further down.
 # Bytecode is precompiled because users can't write .pyc files here.
-# Only its jupyter*/ipython* commands go on PATH: `python` stays the bare
-# interpreter, so `uv pip install` outside a venv tells users to run
-# `uv venv` instead of failing on this venv's permissions.
 RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
-    uv venv --no-cache --python /usr/local/bin/python3 /usr/local/venv && \
-    uv pip install --no-cache --compile-bytecode --python /usr/local/venv/bin/python \
+    uv pip install --no-cache --compile-bytecode \
+        --python /usr/local/bin/python3 --break-system-packages \
         "jupyterhub==${JUPYTERHUB_VERSION}" \
         "jupyter_server==${JUPYTERSERVER_VERSION}" \
         "jupyterlab==${JUPYTERLAB_VERSION}" \
         "notebook==${NOTEBOOK_VERSION}" \
         ipykernel && \
-    ln -s /usr/local/venv/bin/jupyter* /usr/local/venv/bin/ipython* /usr/local/bin/ && \
-    jupyter labextension disable @jupyterlab/extensionmanager-extension && \
+    "$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/jupyter" \
+        labextension disable @jupyterlab/extensionmanager-extension && \
     mkdir -p /etc/jupyter
 
 # --- PyTorch on NVIDIA's libraries -------------------------------------------
@@ -138,25 +141,51 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
 # scripts/make_system_stubs.py can satisfy those pins with metadata-only
 # placeholder wheels, and torch loads NVIDIA's libraries instead. It refuses,
 # failing the build, if the base's libraries are older than torch's pins, e.g.
-# after bumping TORCH_VERSION without BASE_IMAGE. The placeholders stay in
-# /usr/local/share/datahub/wheels, and UV_FIND_LINKS offers them to users'
-# venvs. (torchaudio has no release after 2.11; 2.11.1 accepts torch>=2.11.)
+# after bumping TORCH_VERSION without BASE_IMAGE. mkvenv copies the
+# placeholders into users' venvs along with every other package; the wheels
+# stay in /usr/local/share/datahub/wheels for plain venvs, which can opt in
+# with --find-links. (torchaudio has no release after 2.11; 2.11.1 accepts
+# torch>=2.11.)
 ARG TORCH_VERSION=2.14.1
 ARG TORCHVISION_VERSION=0.29.1
 ARG TORCHAUDIO_VERSION=2.11.1
 COPY scripts/make_system_stubs.py /tmp/build/
 RUN wheels=/usr/local/share/datahub/wheels && \
-    uv pip install --no-cache --compile-bytecode --python /usr/local/venv/bin/python --no-deps \
+    uv pip install --no-cache --compile-bytecode \
+        --python /usr/local/bin/python3 --break-system-packages --no-deps \
         "torch==${TORCH_VERSION}" && \
-    /usr/local/venv/bin/python -I /tmp/build/make_system_stubs.py --out "${wheels}" && \
-    uv pip install --no-cache --compile-bytecode --python /usr/local/venv/bin/python \
+    python3 -I /tmp/build/make_system_stubs.py --out "${wheels}" && \
+    uv pip install --no-cache --compile-bytecode \
+        --python /usr/local/bin/python3 --break-system-packages \
         --find-links "${wheels}" \
         "torch==${TORCH_VERSION}" \
         "torchvision==${TORCHVISION_VERSION}" \
         "torchaudio==${TORCHAUDIO_VERSION}" \
         numpy && \
-    uv pip check --python /usr/local/venv/bin/python
-ENV UV_FIND_LINKS=/usr/local/share/datahub/wheels
+    uv pip check --python /usr/local/bin/python3
+
+# --- Commands, the read-only marker, and mkvenv ------------------------------
+# Every command the image's Python installed (jupyter, pip, torchrun, ...) is
+# linked into /usr/local/bin rather than adding its bin directory to PATH:
+# /usr/local/bin is on every PATH, including ssh sessions, which don't get
+# this image's ENV. The PEP 668 marker keeps users from installing into the
+# image's Python (and into ~/.local with --user); its message now points at
+# mkvenv instead of saying uv manages this Python. mkvenv must run on the
+# image's interpreter with -IS (see its docstring).
+COPY --chmod=755 scripts/mkvenv /usr/local/bin/mkvenv
+RUN scripts="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')" && \
+    for cmd in "${scripts}"/*; do \
+        [[ -e "/usr/local/bin/${cmd##*/}" ]] || ln -s "${cmd}" "/usr/local/bin/${cmd##*/}"; \
+    done && \
+    sed -i '1s|.*|#!/usr/local/bin/python3 -IS|' /usr/local/bin/mkvenv && \
+    marker="$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')/EXTERNALLY-MANAGED" && \
+    test -f "${marker}" && \
+    printf '%s\n' \
+        '[externally-managed]' \
+        "Error=This image's Python is read-only. Install packages into a venv instead:" \
+        "  mkvenv ~/venvs/NAME     (a venv that already has the image's packages)" \
+        '  uv venv ~/venvs/NAME    (an empty venv)' \
+        '  then: source ~/venvs/NAME/bin/activate' > "${marker}"
 
 # Upstream's Jupyter server settings, and the launcher the upstream GPU image
 # ships at /run_jupyter.sh. (/etc/jupyter must exist beforehand: if ADD
@@ -165,19 +194,31 @@ ADD --chmod=644 ${UPSTREAM_URL}/datascience-notebook/scripts/jupyter_server_conf
 ADD --chmod=755 ${UPSTREAM_URL}/scipy-ml-notebook/run_jupyter.sh /run_jupyter.sh
 COPY --chmod=755 scripts/start-notebook.sh /usr/local/bin/start-notebook.sh
 
-# Smoke test, then drop root.
+# Smoke test, then drop root. As jovyan: pip can't install into the image's
+# Python, and a venv from mkvenv sees every image package as installed (uv
+# accepts the image's torch offline) and imports them.
 RUN rm -rf /tmp/upstream /tmp/build && \
     jupyterhub-singleuser --version && \
     jupyter lab --version && \
-    /usr/local/venv/bin/python -c "import ipykernel, jupyterhub.singleuser" && \
+    python3 -c "import ipykernel, jupyterhub.singleuser" && \
     runuser -u "${NB_USER}" -- test -r /etc/jupyter/jupyter_server_config.py && \
     runuser -u "${NB_USER}" -- test -x /run_jupyter.sh && \
     ldconfig -p | grep 'libnccl\.so\.2 ' > /dev/null && \
     ldconfig -p | grep 'libcudnn\.so\.9 ' > /dev/null && \
-    /usr/local/venv/bin/python -I -c "import torch, torchvision, torchaudio; \
+    python3 -I -c "import torch, torchvision, torchaudio; \
         print('torch', torch.__version__, '| cuDNN', torch.backends.cudnn.version(), \
               '| NCCL', torch.cuda.nccl.version())" && \
-    test -z "$(find /usr/local/venv -path '*/site-packages/nvidia' -print -quit)"
+    site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" && \
+    test ! -e "${site}/nvidia" && \
+    { runuser -u "${NB_USER}" -- pip install --no-index --user six 2>&1 || true; } | \
+        grep -q externally-managed-environment && \
+    runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
+        mkvenv /tmp/mkvenv-smoke; \
+        /tmp/mkvenv-smoke/bin/python -c 'import _mkvenv_check as c, torch, ipykernel; assert c.fresh()'; \
+        uv pip install --offline --python /tmp/mkvenv-smoke/bin/python 'torch==${TORCH_VERSION}'; \
+        test \$(ls -d ${site}/*.dist-info | wc -l) -eq \
+             \$(grep -l mkvenv-stub /tmp/mkvenv-smoke/lib/python3*/site-packages/*.dist-info/INSTALLER | wc -l)" && \
+    rm -rf /tmp/mkvenv-smoke "/home/${NB_USER}/.cache"
 
 USER ${NB_UID}:${NB_GID}
 ENV HOME=/home/${NB_USER}

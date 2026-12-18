@@ -7,8 +7,9 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 |---|---|
 | CUDA 13.3.1 toolkit (nvcc), cuDNN 9.24, NCCL 2.30.7, TensorRT 11.1, Nsight, OpenMPI/UCX/rdma-core | NVIDIA's [CUDA Deep Learning](https://catalog.ngc.nvidia.com/orgs/nvidia/containers/cuda-dl-base) base image, `nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04` ([release notes](https://docs.nvidia.com/deeplearning/frameworks/cuda-dl-release-notes/rel-26-07.html)) |
 | OS packages: ssh, editors, tmux/screen, git, build tools, GDAL/PROJ, ... | Whatever [datahub-docker-stack](https://github.com/ucsd-ets/datahub-docker-stack)'s `datascience-notebook` and `scipy-ml-notebook` images `apt-get install`, read at build time |
-| Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users); Jupyter versions taken from upstream |
-| PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 in the default kernel | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
+| Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
+| PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
+| `mkvenv` | Makes venvs that reuse the image's packages ([below](#python-packages-make-a-venv-with-mkvenv)) |
 
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
 an `en_US.UTF-8` locale and ships upstream's Jupyter server settings and
@@ -95,13 +96,20 @@ launch-scipy-ml.sh -i ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1 -P Always
 you're done iterating. The image is large, so the first launch on a node
 takes a while.
 
-### Python packages: use your own venv
+In a terminal, `python3`, `pip`, `jupyter` and `torchrun` are the image's,
+and the default "Python 3 (ipykernel)" kernel is the same environment. It
+already has PyTorch 2.14.1, torchvision 0.29.1 and torchaudio 2.11.1.
 
-The image's Python and Jupyter environment is read-only. Create a venv in
-your home directory with `uv` and register it as a Jupyter kernel:
+### Python packages: make a venv with mkvenv
+
+The image's Python is read-only: `pip install` there stops with
+"externally-managed-environment". Make a venv in your home directory with
+`mkvenv` instead. It starts with every package the image has, PyTorch
+included, without copying them (it takes a few MB), and you install anything
+else on top:
 
 ```bash
-uv venv ~/venvs/myproject
+mkvenv ~/venvs/myproject
 ```
 
 ```bash
@@ -109,7 +117,7 @@ source ~/venvs/myproject/bin/activate
 ```
 
 ```bash
-uv pip install ipykernel numpy pandas
+uv pip install pandas
 ```
 
 ```bash
@@ -117,30 +125,45 @@ python -m ipykernel install --user --name myproject --display-name "Python (mypr
 ```
 
 Pick "Python (myproject)" from the JupyterLab launcher or the kernel menu.
-`uv pip install` outside a venv stops with "No virtual environment found",
-which is expected.
+`pip install` works in the venv too.
 
-Venvs in your home directory survive restarts and image updates, as long as
-the image stays on Python 3.13. Packages can't be shared with the image, so a
-venv holds its own copy of everything installed into it. uv hardlinks those
-files from its cache (`~/.cache/uv`), so a second venv with the same packages
-takes almost no extra space.
+mkvenv creates the venv with `--system-site-packages` and adds a
+metadata-only stub of each image package, so uv and pip treat the image's
+packages as installed at the image's versions. Installing something the image
+already satisfies downloads nothing. Asking for a different version installs a
+real copy into the venv, which then wins over the image's.
 
-### PyTorch
+**After an image update** the stubs no longer match the image. Jupyter
+kernels and `source ~/venvs/myproject/bin/activate` notice and rerun mkvenv by
+themselves. Anything else started from the venv (`python`, `uv`) stops with a
+message saying to run `mkvenv ~/venvs/myproject`. `MKVENV_NO_CHECK=1` skips
+the check.
 
-The default "Python 3 (ipykernel)" kernel already has PyTorch 2.14.1,
-torchvision 0.29.1 and torchaudio 2.11.1, so you only need a venv for other
-packages. If your venv needs PyTorch, ask for the image's versions to reuse
-its NVIDIA libraries: a venv then costs about 2.2 GB of your home directory
-instead of about 5.4 GB.
+Things to know:
 
-```bash
-uv pip install torch==2.14.1 torchvision==0.29.1 torchaudio==2.11.1
-```
+- **Compiled packages depend on each other.** Changing one the image has can
+  break the image's packages built against it. For example, installing
+  another torch keeps the image's torchvision, which was built for
+  torch 2.14.1, because torchvision only asks for `torch>=2.14.0`. Change
+  torch, torchvision and torchaudio together.
+- **uv projects:** `uv sync` deletes the stubs of packages the project
+  doesn't list. Use `uv sync --inexact`, or rerun mkvenv afterwards
+  (`uv run` keeps them).
+- **`uv pip freeze`** lists every image package, including the `+system`
+  placeholders below, so its output isn't a requirements file for other
+  machines. List your own requirements instead.
+- **With the venv activated**, its `jupyter` runs under the venv and can't
+  find JupyterLab's files. Use the image's JupyterLab and pick the venv's
+  kernel.
 
-Any other PyTorch version also works, but brings its own CUDA, cuDNN and NCCL
-as `nvidia-*` wheels. TensorFlow, JAX and other frameworks installed with pip
-do the same.
+For a venv that shares nothing with the image, use `uv venv ~/venvs/NAME`
+instead. Every package in it is its own copy; uv hardlinks them from its cache
+(`~/.cache/uv`), so a second venv with the same packages takes almost no
+extra space. PyTorch installed there brings its own CUDA, cuDNN and NCCL as
+`nvidia-*` wheels (about 5.4 GB with its cache), as TensorFlow and JAX do.
+
+Venvs of either kind survive restarts and image updates as long as the image
+stays on Python 3.13.
 
 ## Requirements and caveats
 
@@ -168,6 +191,9 @@ do the same.
 - **Python:** `PYTHON_VERSION`; see above before changing the minor version.
 - **PyTorch:** `TORCH_VERSION`, `TORCHVISION_VERSION`, `TORCHAUDIO_VERSION`.
   They move together with `BASE_IMAGE`; see below.
+- **mkvenv:** [`scripts/mkvenv`](scripts/mkvenv). The Dockerfile pins its
+  shebang to the image's interpreter, and the build's smoke test makes a venv
+  with it as `jovyan`.
 - **Tests** for the scripts:
 
   ```bash
@@ -188,11 +214,15 @@ the normal library search. Before writing anything, the script checks that
 each library loads and that cuDNN, NCCL, the CUDA runtime and cuBLAS are at
 least the versions torch pins.
 
-The placeholders stay in `/usr/local/share/datahub/wheels`, and the image sets
-`UV_FIND_LINKS` to that folder. When a user's venv asks for the same torch
-version, uv picks the placeholders: their `+system` versions sort above
-PyPI's. Any other torch version doesn't match them and gets the regular
-wheels. Plain `pip` doesn't read `UV_FIND_LINKS`.
+The placeholders are installed in the image's Python like any other package,
+so mkvenv venvs get them too. The wheels stay in
+`/usr/local/share/datahub/wheels`, where a plain venv can opt in with
+`uv pip install --find-links /usr/local/share/datahub/wheels torch==2.14.1 ...`
+(about 2.2 GB instead of 5.4 GB). Their `+system` versions sort above PyPI's,
+so uv picks them whenever the requested torch pins the same versions. Freezes
+and lockfiles made that way name versions that exist only in this image. The
+image doesn't offer them by default (no `UV_FIND_LINKS`): with uv 0.13,
+offering them to `uv lock` makes `uv add torch==2.14.1` fail to resolve.
 
 When bumping `BASE_IMAGE`, pick the torch release whose `nvidia-cudnn-cu13`
 and `nvidia-nccl-cu13` pins match the new base. The pins are listed on PyPI,
