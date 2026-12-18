@@ -6,7 +6,8 @@ the Dockerfile fetches upstream's datascience-notebook and scipy-ml-notebook
 Dockerfiles at build time and runs this script on them to get
 
   * every package those Dockerfiles `apt-get install`, plus the local
-    additions in apt/extra.txt, minus the local exclusions in apt/exclude.txt
+    additions in apt/extra.txt and apt/research.txt, minus the local
+    exclusions in apt/exclude.txt
   * the default value of selected build ARGs (e.g. JUPYTERHUB_VERSION)
 
 It deliberately understands only the plain constructs upstream uses today
@@ -287,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--dockerfile", action="append", required=True, metavar="PATH",
                         help="upstream Dockerfile to read (repeatable); each must install something")
-    parser.add_argument("--extra", metavar="FILE", help="packages to add (one per line)")
+    parser.add_argument("--extra", action="append", default=[], metavar="FILE",
+                        help="packages to add, one per line (repeatable)")
     parser.add_argument("--exclude", metavar="FILE", help="upstream packages to drop (one per line)")
     parser.add_argument("--apt-out", metavar="FILE", help="write the final package list here")
     parser.add_argument("--arg", action="append", default=[], metavar="NAME",
@@ -309,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             infos.append(info)
 
         upstream = sorted({p for info in infos for p in info.packages})
-        extra = read_list_file(opts.extra) if opts.extra else []
+        extra = [pkg for path in opts.extra for pkg in read_list_file(path)]
         exclude = read_list_file(opts.exclude) if opts.exclude else []
         final = sorted((set(upstream) | set(extra)) - set(exclude))
 

@@ -1,0 +1,108 @@
+# Packages for research code, on top of upstream's list. Upstream's images
+# don't have these; this image adds them so people can build and run typical
+# C/C++ research code without root. One per line; "#" starts a comment.
+#
+# Together they add about 515 MB to the image (measured on the 26.07 base),
+# biggest first: OpenBLAS (100 MB), valgrind (75 MB, 86 with the libc6-dbg it
+# needs), miller (33 MB) and shellcheck (19 MB).
+#
+# Left out on purpose:
+#   gfortran: it needs exactly its own build of gcc-13, so apt upgrades the
+#     base's whole gcc-13 toolchain, rewriting about 160 MB into the image.
+#   meson: Ubuntu's package brings Ubuntu's Python 3.12 as /usr/bin/python3,
+#     next to the image's own Python. The Dockerfile installs meson from
+#     PyPI into the image's Python instead (MESON_VERSION).
+#   libnetcdff-dev: NetCDF's Fortran bindings, no use without gfortran.
+
+# --- build and debug ---
+gdb
+valgrind
+ltrace
+libtool-bin
+bison
+flex
+ninja-build    # also what meson (from PyPI, see the Dockerfile) builds with
+swig
+gettext
+patchelf
+ccache
+
+# --- libraries research code links against ---
+# libopenblas-dev also becomes the system libblas.so.3/liblapack.so.3 (numpy
+# and torch wheels bring their own BLAS and aren't affected).
+libopenblas-dev
+liblapacke-dev
+libfftw3-dev
+libgsl-dev
+libeigen3-dev
+libsuitesparse-dev
+libtbb-dev
+hdf5-tools
+netcdf-bin
+libgmp-dev
+libmpfr-dev
+libmpc-dev
+libbz2-dev
+libffi-dev
+libreadline-dev
+libncurses-dev
+libyaml-dev
+uuid-dev
+libboost-program-options-dev
+libboost-filesystem-dev
+libboost-iostreams-dev
+libboost-serialization-dev
+libboost-test-dev
+
+# --- C++ test, benchmark and formatting libraries (~30 MB) ---
+libgtest-dev
+libgmock-dev
+catch2
+libbenchmark-dev
+libfmt-dev
+libspdlog-dev
+libprotobuf-dev
+protobuf-compiler
+
+# --- everyday command line ---
+git-lfs
+file
+tree
+bc
+gawk
+ripgrep
+fd-find        # installed as fdfind; the Dockerfile links it to fd
+parallel
+moreutils
+xxd
+bsdextrautils
+dos2unix
+shellcheck
+universal-ctags
+pv
+zip
+bzip2          # also unpacks micromamba during the build
+zstd
+pigz
+lz4
+sqlite3
+time
+lsof
+psmisc
+sysstat
+iproute2
+bind9-dnsutils
+socat
+rename
+gettext-base
+miller
+datamash
+units
+hyperfine
+
+# --- man pages (the Dockerfile also re-enables them; see there) ---
+man-db
+manpages
+manpages-dev
+manpages-posix
+manpages-posix-dev

@@ -5,8 +5,11 @@
 #     networking stack. Nothing below installs or upgrades any of those.
 #   * OS packages: the ones ucsd-ets/datahub-docker-stack's
 #     datascience-notebook and scipy-ml-notebook images apt-get install, read
-#     from their Dockerfiles at build time, plus apt/extra.txt, minus
-#     apt/exclude.txt. Upstream changes arrive with the next build.
+#     from their Dockerfiles at build time, plus apt/extra.txt and
+#     apt/research.txt (debuggers, libraries and tools for research code),
+#     minus apt/exclude.txt. Upstream changes arrive with the next build.
+#   * micromamba, for conda environments in users' home directories, from
+#     conda-forge only.
 #   * Python: a uv-managed CPython under /usr/local, read-only to users. Its
 #     own site-packages holds the Jupyter stack (upstream's versions) and
 #     PyTorch, the way upstream's images use /opt/conda, and its commands are
@@ -19,6 +22,61 @@ ARG BASE_IMAGE=nvcr.io/nvidia/cuda-dl-base:26.07-cuda13.3-devel-ubuntu24.04
 ARG UV_VERSION=0.13.17
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+
+# --- Man pages for the base image's own packages (build stage) ---------------
+# Ubuntu's container images install packages without man pages (path-exclude
+# in /etc/dpkg/dpkg.cfg.d/excludes). The image below relaxes that rule for
+# what it installs, but the base image's own packages (coreutils, bash, gcc,
+# ...) would still have none, and reinstalling them there would put a second
+# copy of every file they hold into the image (about 270 MB) to restore 7
+# MB. So this stage downloads those packages and keeps only their man pages,
+# for the image to copy in. English pages only (/usr/share/man/man*).
+#   * Only Ubuntu's archive is asked: NVIDIA's packages are left alone.
+#   * Where the archive no longer has the installed version because Ubuntu
+#     has released an update since, the update's man pages are used (updates
+#     rarely change them). The build log counts each kind.
+FROM ${BASE_IMAGE} AS manpages
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN export LC_ALL=C && \
+    mkdir -p /manpages/usr/share/man /debs && chown _apt /debs && \
+    grep -H '^/usr/share/man/man[^/]*/.' /var/lib/dpkg/info/*.list | sed 's/\.list:/\t/' | \
+        while IFS=$'\t' read -r pkg path; do \
+            [[ -e "${path}" || -L "${path}" ]] || echo "${pkg##*/}"; \
+        done | sed 's/:.*//' | sort -u > /tmp/missing && \
+    apt-get update && \
+    if [[ -s /tmp/missing ]]; then \
+        xargs -a /tmp/missing apt-cache madison | \
+            awk -F' *[|] *' '$3 ~ /ubuntu\.com/ {sub(/^ +/, "", $1); print $1, $2}' | \
+            sort -u > /tmp/ubuntu-versions; \
+    else \
+        : > /tmp/ubuntu-versions; \
+    fi && \
+    exact=0 && updated=0 && skipped=0 && \
+    while read -r pkg; do \
+        installed="$(dpkg-query -W -f '${Version}' "${pkg}")"; \
+        newest=; \
+        while read -r _ version; do \
+            if [[ "${version}" == "${installed}" ]]; then newest="${installed}"; break; fi; \
+            if dpkg --compare-versions "${version}" gt "${newest:-${installed}}"; then newest="${version}"; fi; \
+        done < <(awk -v p="${pkg}" '$1 == p' /tmp/ubuntu-versions); \
+        if [[ "${newest}" == "${installed}" ]]; then exact=$((exact + 1)); \
+        elif [[ -n "${newest}" ]]; then updated=$((updated + 1)); \
+        else skipped=$((skipped + 1)); continue; fi; \
+        echo "${pkg}=${newest}"; \
+    done < /tmp/missing > /tmp/download && \
+    echo "manpages: ${exact} packages at their installed version, ${updated} from a newer Ubuntu update," \
+         "${skipped} skipped (not from Ubuntu's archive)" && \
+    if [[ -s /tmp/download ]]; then \
+        (cd /debs && xargs -a /tmp/download apt-get download -q); \
+    fi && \
+    for deb in /debs/*.deb; do \
+        [[ -e "${deb}" ]] || continue; \
+        rm -rf /tmp/x && dpkg-deb -x "${deb}" /tmp/x && \
+        if compgen -G '/tmp/x/usr/share/man/man*' > /dev/null; then \
+            cp -a /tmp/x/usr/share/man/man* /manpages/usr/share/man/; \
+        fi || exit 1; \
+    done && \
+    du -sh /manpages
 
 FROM ${BASE_IMAGE}
 
@@ -57,11 +115,26 @@ COPY apt/ /tmp/build/apt/
 # The final package list and upstream's Jupyter versions are kept in
 # /usr/local/share/datahub/ for reference. The build fails if apt would change
 # or remove any package NVIDIA (or its networking vendors) installed.
-RUN mkdir -p /usr/local/share/datahub && \
+#
+# Man pages: the base image's own packages get theirs from the manpages stage
+# above; the dpkg rule that drops them is relaxed first, so that what's
+# installed here keeps its man pages (English only, as from that stage).
+# A package this step upgrades replaces the copied pages with its own. Docs
+# (/usr/share/doc) stay excluded.
+COPY --from=manpages /manpages/usr/share/man/ /usr/share/man/
+RUN if [[ -f /etc/dpkg/dpkg.cfg.d/excludes ]]; then \
+        sed -i 's|^path-exclude=/usr/share/man/\*$|&\npath-include=/usr/share/man/man*|' \
+            /etc/dpkg/dpkg.cfg.d/excludes; \
+    fi && \
+    if [[ "$(dpkg-divert --truename /usr/bin/man)" != /usr/bin/man ]]; then \
+        rm -f /usr/bin/man && dpkg-divert --quiet --remove --rename /usr/bin/man; \
+    fi && \
+    mkdir -p /usr/local/share/datahub && \
     python3 -I /tmp/build/extract_upstream.py \
         --dockerfile /tmp/upstream/datascience-notebook.Dockerfile \
         --dockerfile /tmp/upstream/scipy-ml-notebook.Dockerfile \
         --extra /tmp/build/apt/extra.txt \
+        --extra /tmp/build/apt/research.txt \
         --exclude /tmp/build/apt/exclude.txt \
         --apt-out /usr/local/share/datahub/apt-packages.txt \
         --arg JUPYTERHUB_VERSION --arg JUPYTERSERVER_VERSION \
@@ -79,13 +152,23 @@ RUN mkdir -p /usr/local/share/datahub && \
             diff -u /tmp/vendor-packages - || \
             { echo "apt changed NVIDIA-installed packages (diff above); add the package that pulled them in to apt/exclude.txt" >&2; exit 1; }; \
     fi && \
-    apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/vendor-packages
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /tmp/vendor-packages
 
 # --- OS tweaks upstream makes outside apt-get (mirrored by hand) -------------
 #   datascience-notebook: let non-root users run screen
 #   scipy-ml-notebook: libncurses.so.5 / libtinfo.so.5 compat links (Stata 17)
 #   jupyter/docker-stacks: en_US.UTF-8 locale
-RUN if dpkg -s screen >/dev/null 2>&1; then \
+#   apt/research.txt: Ubuntu names fd-find's command fdfind; link it as fd
+#   apt/research.txt: cap ccache's cache (~/.cache/ccache, which meson builds
+#     fill by themselves) at 1 GB per user instead of 5 GB; `ccache -M` sets
+#     a user's own limit
+RUN ln -s /usr/bin/fdfind /usr/local/bin/fd && \
+    printf '%s\n' \
+        "# This image's limit for each user's ccache cache (ccache's default: 5 GB)." \
+        '# `ccache -M SIZE` sets your own, in ~/.config/ccache/ccache.conf.' \
+        'max_size = 1G' > /etc/ccache.conf && \
+    if dpkg -s screen >/dev/null 2>&1; then \
         chmod g-s /usr/bin/screen && chmod 1777 /var/run/screen; \
     fi && \
     libdir="/usr/lib/$(uname -m)-linux-gnu" && \
@@ -113,6 +196,62 @@ ENV NB_USER=${NB_USER} \
     NB_UID=${NB_UID} \
     NB_GID=${NB_GID}
 
+# --- micromamba, plus gh and rclone ------------------------------------------
+# micromamba is one static binary that creates conda environments without
+# root, e.g. from a project's environment.yml. The system config
+# (/etc/conda/.condarc) puts what users make in ~/micromamba: environments in
+# ~/micromamba/envs and the package cache in ~/micromamba/pkgs (unless
+# CONDA_PKGS_DIRS says otherwise), instead of the hidden ~/.local/share/mamba,
+# so it's visible when a home directory fills up. (micromamba 2.x ignores
+# root_prefix in config files.) It uses conda-forge only:
+# "defaults", which environment.yml files often list, is redirected to
+# conda-forge, because Anaconda's own channels need a paid license at UC San
+# Diego's size. The bash hook in /etc/bash.bashrc (below) makes
+# `micromamba activate` work without `micromamba shell init`.
+#
+# micromamba comes from conda-forge too (checked against its sha256). It
+# then fetches gh and rclone, because Ubuntu's are years old (gh 2.45, rclone
+# 1.60, whose cloud logins have since changed). Both are single static
+# binaries, so they and their man pages are copied to /usr/local and the
+# conda environment they came in is deleted. That environment, micromamba's
+# package cache and its HOME files all go in /tmp/mamba-build; otherwise the
+# system config would put ~500 MB of cache in /root.
+# linux-64 only; for arm64 builds, add the linux-aarch64 file and sha256.
+# (The versions aren't named RCLONE_VERSION and GH_VERSION: build ARGs are
+# environment variables in later RUN steps, and rclone reads every RCLONE_*
+# variable as an option.)
+ARG MICROMAMBA_PKG=micromamba-2.10.0-0.tar.bz2
+ARG MICROMAMBA_SHA256=9a97976244929bbae28fb1fae504e74a3e7e6d1932870e3a03321f01b7fbd07b
+ARG TOOLS_GH_VERSION=2.108.0
+ARG TOOLS_RCLONE_VERSION=1.76.0
+RUN [[ "$(uname -m)" == x86_64 ]] || \
+        { echo "micromamba: MICROMAMBA_PKG is linux-64 only; add the $(uname -m) build" >&2; exit 1; } && \
+    curl -fsSL -o /tmp/micromamba.tar.bz2 \
+        "https://conda.anaconda.org/conda-forge/linux-64/${MICROMAMBA_PKG}" && \
+    echo "${MICROMAMBA_SHA256}  /tmp/micromamba.tar.bz2" | sha256sum -c - && \
+    tar -xjf /tmp/micromamba.tar.bz2 -C /usr/local bin/micromamba && \
+    rm /tmp/micromamba.tar.bz2 && \
+    mkdir -p /etc/conda && \
+    printf '%s\n' \
+        '# System micromamba settings; see this image'"'"'s README. ~/.condarc adds to them.' \
+        'envs_dirs:' \
+        '  - ~/micromamba/envs' \
+        'pkgs_dirs:' \
+        '  - ~/micromamba/pkgs' \
+        'channels:' \
+        '  - conda-forge' \
+        'default_channels:' \
+        '  - conda-forge' \
+        'channel_priority: strict' > /etc/conda/.condarc && \
+    HOME=/tmp/mamba-build CONDA_PKGS_DIRS=/tmp/mamba-build/pkgs \
+        micromamba create -y -q -r /tmp/mamba-build/root -p /tmp/mamba-build/tools \
+        "gh=${TOOLS_GH_VERSION}" "rclone=${TOOLS_RCLONE_VERSION}" && \
+    install -m 755 /tmp/mamba-build/tools/bin/gh /tmp/mamba-build/tools/bin/rclone /usr/local/bin/ && \
+    install -d /usr/local/share/man/man1 && \
+    install -m 644 /tmp/mamba-build/tools/share/man/man1/*.1 /usr/local/share/man/man1/ && \
+    rm -rf /tmp/mamba-build && \
+    mandb -q
+
 # --- Jupyter, in the image's Python itself -----------------------------------
 # jupyterhub-singleuser and friends at upstream's versions. They go into the
 # interpreter's own site-packages, not a venv, the way upstream's images use
@@ -134,10 +273,16 @@ ENV NB_USER=${NB_USER} \
 # upstream's is installed without complaint and then silently not loaded
 # (Nsight 0.8+ wants JupyterLab >= 4.4; upstream is on 4.2). The smoke test
 # below fails the build if any labextension is incompatible.
+#
+# meson, the build system, goes in here too, from PyPI: Ubuntu's package
+# would bring Ubuntu's Python 3.12 as /usr/bin/python3. It builds with the
+# ninja from apt/research.txt, and its command is linked into /usr/local/bin
+# with the others below.
 ARG NVDASHBOARD_VERSION=0.15.0
 ARG NVITOP_VERSION=1.7.2
 ARG NSIGHT_EXT_VERSION=0.7.1
 ARG NVTX_VERSION=0.2.17
+ARG MESON_VERSION=1.12.1
 RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
     uv pip install --no-cache --compile-bytecode \
         --python /usr/local/bin/python3 --break-system-packages \
@@ -149,7 +294,8 @@ RUN set -a && . /usr/local/share/datahub/upstream-versions.env && set +a && \
         "jupyterlab-nvdashboard==${NVDASHBOARD_VERSION}" \
         "nvitop==${NVITOP_VERSION}" \
         "jupyterlab-nvidia-nsight==${NSIGHT_EXT_VERSION}" \
-        "nvtx==${NVTX_VERSION}" && \
+        "nvtx==${NVTX_VERSION}" \
+        "meson==${MESON_VERSION}" && \
     "$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/jupyter" \
         labextension disable @jupyterlab/extensionmanager-extension && \
     mkdir -p /etc/jupyter
@@ -213,16 +359,26 @@ RUN scripts="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts")
 ADD --chmod=644 ${UPSTREAM_URL}/datascience-notebook/scripts/jupyter_server_config.py /etc/jupyter/jupyter_server_config.py
 ADD --chmod=755 ${UPSTREAM_URL}/scipy-ml-notebook/run_jupyter.sh /run_jupyter.sh
 COPY --chmod=755 scripts/start-notebook.sh /usr/local/bin/start-notebook.sh
+COPY --chmod=644 scripts/cpu-threads.sh /usr/local/share/datahub/cpu-threads.sh
 
 # Bash prompt: show $USER instead of the passwd name. Clusters that force a
 # run-as UID write a passwd entry named after the UID ("108"), so \u renders
 # "108@host"; ${USER:-\u} uses the USER the pod sets and falls back to \u.
 # Covers the system bashrc, the skel copied to new homes, and jovyan's home
 # (made from skel above). Fails if Ubuntu's prompt stops matching.
+#
+# The system bashrc also gets, first, the CPU-limit thread counts
+# (scripts/cpu-threads.sh; first so non-interactive bash, which reads it
+# through the base image's BASH_ENV, gets them too) and, last, micromamba's
+# shell hook for interactive shells.
 RUN for rc in /etc/bash.bashrc /etc/skel/.bashrc "/home/${NB_USER}/.bashrc"; do \
         grep -q '\\u@' "${rc}" || { echo "no \\u@ prompt in ${rc}" >&2; exit 1; }; \
         sed -i 's/\\u@/${USER:-\\u}@/g' "${rc}"; \
-    done
+    done && \
+    sed -i '1i . /usr/local/share/datahub/cpu-threads.sh' /etc/bash.bashrc && \
+    printf '%s\n' '' \
+        '# micromamba activate/deactivate without `micromamba shell init`' \
+        'eval "$(/usr/local/bin/micromamba shell hook -s bash)"' >> /etc/bash.bashrc
 
 # Smoke test, then drop root. As jovyan: pip can't install into the image's
 # Python, and a venv from mkvenv sees every image package as installed (uv
@@ -242,6 +398,28 @@ RUN rm -rf /tmp/upstream /tmp/build && \
             { echo "${srvext}" >&2; echo "server extension ${ext//-/_} not OK" >&2; exit 1; }; \
     done && \
     nvitop --version && \
+    gdb --version > /dev/null && valgrind --version > /dev/null && \
+    [[ "$(runuser -u "${NB_USER}" -- ccache -k max_size)" == "1.0 GB" ]] && \
+    ldconfig -p | grep 'libopenblas\.so\.0 ' > /dev/null && \
+    fd --version && gh --version && rclone version && micromamba --version && \
+    man -w ls bash git gh rclone > /dev/null && man -w 3 printf > /dev/null && \
+    grep -q 'the stupid content tracker' <<< "$(man -P cat git 2>&1)" && \
+    sh -n /usr/local/share/datahub/cpu-threads.sh && bash -n /usr/local/share/datahub/cpu-threads.sh && \
+    [[ "$(head -n 1 /etc/bash.bashrc)" == ". /usr/local/share/datahub/cpu-threads.sh" ]] && \
+    if grep -qs '^max ' /sys/fs/cgroup/cpu.max || grep -qsx -- -1 /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then \
+        env -u OMP_NUM_THREADS -u OPENBLAS_NUM_THREADS -u MKL_NUM_THREADS bash -euc \
+            '[[ -z "${OMP_NUM_THREADS+x}${OPENBLAS_NUM_THREADS+x}${MKL_NUM_THREADS+x}" ]]'; \
+    fi && \
+    mminfo="$(runuser -u "${NB_USER}" -- micromamba info)" && \
+    grep -Eq "envs directories : /home/${NB_USER}/micromamba/envs$" <<< "${mminfo}" && \
+    grep -Eq "package cache : /home/${NB_USER}/micromamba/pkgs$" <<< "${mminfo}" && \
+    [[ "$(runuser -u "${NB_USER}" -- bash -ic 'type -t micromamba' 2>/dev/null)" == function ]] && \
+    runuser -u "${NB_USER}" -- bash -eo pipefail -c " \
+        cd \"\$(mktemp -d)\"; \
+        printf '%s\n' \"project('smoke', 'c')\" \"executable('smoke', 'smoke.c')\" > meson.build; \
+        echo 'int main(void) { return 0; }' > smoke.c; \
+        meson setup build; meson compile -C build; ./build/smoke; \
+        rm -rf \"\${PWD}\"" && \
     python3 -I -c "import pynvml, nvtx, nvitop" && \
     command -v nsys && command -v ncu && \
     runuser -u "${NB_USER}" -- test -r /etc/jupyter/jupyter_server_config.py && \
