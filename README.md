@@ -1,4 +1,4 @@
-# CUDA 13 image for PARASOL
+# PARASOL NVIDIA DL image
 
 `ghcr.io/ucsd-ets/parasol-nvidia-dl:<tag>` is a GPU image that leaves the CUDA
 stack to NVIDIA and adds UC San Diego's usual tools on top.
