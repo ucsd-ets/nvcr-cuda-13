@@ -156,12 +156,9 @@ users read GPU performance counters, which `ncu` needs. On a cluster that
 reserves them for admins, `ncu` stops with `ERR_NVGPUCTRPERM`; Nsight Systems
 timelines work either way.
 
-What the dashboards and `nvitop` can't show, on any Kubernetes cluster:
-
-- **MIG slices:** NVIDIA's driver doesn't report utilization for one MIG
-  instance, so utilization charts stay empty or read N/A. Memory still works.
-- **Shared or time-sliced GPUs:** the numbers are for the whole card,
-  including other users' work.
+On a MIG slice, which PARASOL hands out for some GPU types, the dashboards
+and `nvitop` can't show utilization: NVIDIA's driver doesn't report it for
+one MIG instance, so those charts stay empty or read N/A. Memory still works.
 
 `nvidia-smi` and `nvitop` list your own processes on the GPU. They can't see
 processes in other containers, but PARASOL gives each container its own
