@@ -1,0 +1,113 @@
+# Python libraries for data work, NLP and deep learning, installed into the
+# image's Python next to Jupyter and PyTorch: what upstream's
+# scipy-ml-notebook offers for those, without TensorFlow, plus spaCy,
+# sentence-transformers and any-llm. The default kernel and every mkvenv venv
+# start with them. uv requirements format; "#" starts a comment. (pip reads
+# it too, but because one line has a --hash, pip would want one on every
+# line.)
+#
+# Versions are the newest that fit at build time, except:
+#   * pandas, statsmodels, bottleneck and numexpr: upstream's pins
+#     (PANDAS_VERSION etc. in its datascience-notebook Dockerfile), read at
+#     build time like its Jupyter versions.
+#   * ipywidgets, ipympl and plotly, which carry JupyterLab extensions: the
+#     Dockerfile pins them (IPYWIDGETS_VERSION etc.), for the reason given
+#     at its Jupyter step.
+#   * spaCy, held to the minor version its English model is made for (see
+#     the NLP group).
+# The build fails if these would change torch, the Jupyter versions or the
+# GPU tools. Shared dependencies (numpy, fsspec, ...) may move to fit them;
+# `uv pip check` then confirms the whole environment.
+#
+# Together they add about 1.7 GB to the image unpacked and 0.6 GB to its
+# download (measured December 2026). Biggest first, unpacked:
+# scipy, scikit-learn and statsmodels (250 MB), numba with umap-learn
+# (210 MB), OpenCV (200 MB), the plotting libraries (190 MB), pyarrow
+# (170 MB) and transformers with tokenizers (160 MB).
+#
+# Left out on purpose:
+#   TensorFlow, Keras, tf-keras, tensorflow-datasets: TensorFlow has no
+#     CUDA 13 build (2.22 still requires CUDA 12), so it would bring its own
+#     CUDA 12 libraries, several GB, next to the base image's.
+#   opencv-python: upstream installs it alongside
+#     opencv-contrib-python-headless. Both provide cv2, so one overwrites
+#     the other. The contrib build alone has every module either offers,
+#     except GUI windows, which need a display.
+#   PyQt5: a GUI toolkit; nothing here has a display.
+#   TensorRT's Python bindings: the base has TensorRT's libraries, but the
+#     bindings would need placeholder packages like PyTorch's. Not tried.
+#   vLLM: each release pins torch exactly (0.35.0: torch==2.14.0, not this
+#     image's 2.14.1), and nvtx and numba too, so it would dictate the
+#     image's PyTorch instead of the NVIDIA base doing so. any-llm-sdk
+#     reaches vLLM servers without it, over their OpenAI-compatible API.
+
+# --- data manipulation and analysis ---
+pandas            # upstream's PANDAS_VERSION
+pyarrow
+numexpr           # upstream's NUMEXPR_VERSION
+bottleneck        # upstream's BOTTLENECK_VERSION
+scipy
+scikit-learn
+statsmodels       # upstream's STATSMODELS_VERSION
+dask
+distributed
+numba
+cython
+tables            # PyTables
+h5py
+openpyxl
+xlrd
+cloudpickle
+dill
+beautifulsoup4
+sympy
+scikit-image
+umap-learn
+datascience       # Berkeley's Data 8 library
+
+# --- plotting ---
+matplotlib
+seaborn
+plotly            # PLOTLY_VERSION: JupyterLab extension
+bokeh
+altair
+
+# --- notebook widgets ---
+ipywidgets        # IPYWIDGETS_VERSION: JupyterLab extension (jupyterlab_widgets)
+ipympl            # IPYMPL_VERSION: JupyterLab extension, for %matplotlib widget
+tqdm
+
+# --- NLP ---
+nltk
+transformers
+tokenizers
+datasets
+huggingface-hub
+safetensors
+accelerate
+sentence-transformers   # its models download into ~/.cache/huggingface on first use
+# spaCy with its small English pipeline. spaCy's models aren't on PyPI: each
+# is a wheel on spaCy's GitHub releases, made for one spaCy minor version
+# (github.com/explosion/spacy-models, compatibility.json), and declares no
+# dependency on spaCy, so spaCy is pinned to that minor here. To update,
+# move both: the ~= below, and the model's URL and sha256. The model is in
+# the image because `python -m spacy download` installs a package, which
+# the image's read-only Python refuses; other models go in a venv.
+spacy~=3.8.0
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl --hash=sha256:1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
+
+# --- LLM APIs ---
+# Mozilla.ai's any-llm: one interface to OpenAI, Anthropic, Mistral, Ollama,
+# vLLM servers and other providers. PyPI calls it any-llm-sdk; there is no
+# "any-llm" there, and that name must not be used: anyone could register it.
+# OpenAI, Anthropic and OpenAI-compatible servers such as vLLM work as is
+# (its [vllm] extra adds no packages); other providers' extras, e.g.
+# any-llm-sdk[mistral], bring that provider's SDK and go in a venv.
+any-llm-sdk
+
+# --- deep learning with PyTorch ---
+timm
+tensorboard       # what torch.utils.tensorboard writes for; no TensorFlow needed
+opencv-contrib-python-headless
+pycocotools
+einops

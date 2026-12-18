@@ -12,12 +12,16 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 | `kubectl` | Kubernetes' release site ([dl.k8s.io](https://kubernetes.io/releases/download/)), latest stable at build time, in `/usr/local/bin` |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
+| Data, NLP and deep learning libraries: pandas, pyarrow, scipy, scikit-learn, statsmodels, dask, numba, PyTables/h5py, scikit-image, matplotlib, seaborn, plotly, bokeh, altair, ipywidgets, Hugging Face transformers/datasets/accelerate, sentence-transformers, nltk, spaCy with `en_core_web_sm`, timm, OpenCV, TensorBoard, any-llm, ... | PyPI (spaCy's model from spaCy's GitHub releases), listed in [`python/requirements.txt`](python/requirements.txt): what upstream's `scipy-ml-notebook` has for these, without TensorFlow, plus spaCy, sentence-transformers and any-llm. pandas, statsmodels, bottleneck and numexpr at upstream's versions |
 | `mkvenv` | Makes venvs that reuse the image's packages ([below](#python-packages-make-a-venv-with-mkvenv)) |
 
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
 an `en_US.UTF-8` locale and ships upstream's Jupyter server settings and
 `/run_jupyter.sh`. Unlike them, it has man pages, and it limits common thread
-pools to the container's CPU limit ([below](#cpu-threads)).
+pools to the container's CPU limit ([below](#cpu-threads)). JupyterLab's
+extension manager is read-only, since users can't install into the image's
+Python anyway; JupyterLab 4.2.4's default PyPI manager also crashes at
+startup with current httpx.
 
 ## How upstream changes get in
 
@@ -30,7 +34,8 @@ The [Dockerfile](Dockerfile) downloads upstream's `datascience-notebook` and
   [`apt/research.txt`](apt/research.txt) (this image's additions), minus
   [`apt/exclude.txt`](apt/exclude.txt);
 - upstream's `JUPYTERHUB_VERSION`, `JUPYTERSERVER_VERSION`,
-  `JUPYTERLAB_VERSION` and `NOTEBOOK_VERSION`.
+  `JUPYTERLAB_VERSION` and `NOTEBOOK_VERSION`, and its `PANDAS_VERSION`,
+  `STATSMODELS_VERSION`, `BOTTLENECK_VERSION` and `NUMEXPR_VERSION`.
 
 So each build picks up upstream's current lists; nothing is synced by hand.
 The build log shows what was read (`[upstream] ...` lines), and the image
@@ -59,6 +64,11 @@ Not followed automatically:
 - Upstream `scipy-ml-notebook`'s framework pins (PyTorch, TensorFlow), which
   target CUDA 12. This image's PyTorch version is set by the NVIDIA base; see
   below.
+- Upstream's Python package list itself.
+  [`python/requirements.txt`](python/requirements.txt) is kept by hand,
+  modeled on what upstream installs for data work, NLP and PyTorch, and says
+  what it leaves out and why (TensorFlow first: it has no CUDA 13 build).
+  Only the four versions above come from upstream.
 
 ## Releasing
 
@@ -86,7 +96,8 @@ registry instead of rebuilding:
 docker buildx imagetools create -t ghcr.io/ucsd-ets/nvcr-cuda-13:stable ghcr.io/ucsd-ets/nvcr-cuda-13:20261217v1
 ```
 
-To build locally (the NVIDIA base alone is 16.5 GB unpacked):
+To build locally (the NVIDIA base alone is a 6.1 GB download, 10.3 GB
+unpacked):
 
 ```bash
 docker build -t nvcr-cuda-13 .
@@ -104,7 +115,16 @@ takes a while.
 
 In a terminal, `python3`, `pip`, `jupyter` and `torchrun` are the image's,
 and the default "Python 3 (ipykernel)" kernel is the same environment. It
-already has PyTorch 2.14.1, torchvision 0.29.1 and torchaudio 2.11.1.
+already has PyTorch 2.14.1, torchvision 0.29.1 and torchaudio 2.11.1, and the
+libraries in [`python/requirements.txt`](python/requirements.txt): pandas,
+scikit-learn, matplotlib, Hugging Face transformers and the rest. Widgets,
+`%matplotlib widget` and plotly figures render in JupyterLab.
+
+spaCy comes with its small English pipeline, `en_core_web_sm`. Other spaCy
+models need a venv: `python -m spacy download` installs a package, which the
+image's read-only Python refuses. Models for sentence-transformers and
+Hugging Face download into `~/.cache/huggingface`, in your home directory's
+quota; larger ones take several GB.
 
 ### Watching and profiling the GPU
 
@@ -160,7 +180,7 @@ source ~/venvs/myproject/bin/activate
 ```
 
 ```bash
-uv pip install pandas
+uv pip install polars
 ```
 
 ```bash
@@ -201,6 +221,10 @@ Things to know:
   another torch keeps the image's torchvision, which was built for
   torch 2.14.1, because torchvision only asks for `torch>=2.14.0`. Change
   torch, torchvision and torchaudio together.
+- **Widgets and interactive plots** (ipywidgets, ipympl, plotly) draw through
+  JupyterLab extensions, which come from the image, not from the venv. Keep
+  those packages at the image's versions in a venv; another version may
+  install fine and then not display.
 - **uv projects:** `uv sync` deletes the stubs of packages the project
   doesn't list. Use `uv sync --inexact`, or rerun mkvenv afterwards
   (`uv run` keeps them).
@@ -279,8 +303,12 @@ any of them yourself to override it
   automatically enables the bundled forward-compatibility libraries when the
   host driver is older. NVIDIA's startup banner warns when the driver is too
   old.
-- **Size:** about 22.3 GB unpacked, of which PyTorch is about 3.4 GB, the
-  research packages about 0.5 GB and micromamba with gh and rclone 0.17 GB.
+- **Size:** about an 8.2 GB download (compressed layers) and 16.4 GB
+  unpacked. Of the unpacked size, the NVIDIA base is 10.3 GB, PyTorch
+  2.4 GB, the data, NLP and deep learning libraries 1.7 GB, the OS packages
+  1.3 GB (the research packages about 0.5 GB of that), Jupyter 0.3 GB and
+  micromamba with gh and rclone 0.17 GB. Docker's default image store keeps
+  the compressed layers too, so locally the image takes about 24 GB of disk.
 - **PyTorch on GPUs** hasn't been tested yet; the build environment has no
   GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
   a DSMLP node.
@@ -305,6 +333,16 @@ any of them yourself to override it
 - **Research packages:** [`apt/research.txt`](apt/research.txt). They go
   through the same check as upstream's: the build fails if one would change
   a package NVIDIA installed. meson is `MESON_VERSION`, from PyPI.
+- **Python libraries:** [`python/requirements.txt`](python/requirements.txt).
+  Each build takes their newest versions, except upstream's four pins and
+  `IPYWIDGETS_VERSION`, `JUPYTERLAB_WIDGETS_VERSION`, `IPYMPL_VERSION` and
+  `PLOTLY_VERSION` in the Dockerfile, which carry JupyterLab extensions: bump
+  those only to versions whose extension supports upstream's JupyterLab (the
+  smoke test fails otherwise). spaCy stays on the minor version of its
+  English model; the comment in the list says how to move both. If the build
+  stops because a library needs another torch, Jupyter or GPU-tool version
+  than the image's, that library has outgrown the image's pins: hold it back
+  with a pin in the list, or move the pins.
 - **micromamba, gh, rclone:** `MICROMAMBA_PKG` and `MICROMAMBA_SHA256` (the
   file name and sha256 of conda-forge's `linux-64` micromamba package; both
   are in conda-forge's
