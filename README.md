@@ -12,7 +12,7 @@ stack to NVIDIA and adds UC San Diego's usual tools on top.
 | `kubectl` | Kubernetes' release site ([dl.k8s.io](https://kubernetes.io/releases/download/)), latest stable at build time, in `/usr/local/bin` |
 | Python 3.13, `jupyterhub-singleuser`, JupyterLab, Notebook, `uv` | uv-managed CPython under `/usr/local` (read-only to users), with the packages in its own site-packages like upstream's `/opt/conda`; Jupyter versions taken from upstream |
 | PyTorch 2.14.1, torchvision 0.29.1, torchaudio 2.11.1 | Official PyPI wheels, running on the base image's cuDNN and NCCL instead of their own copies ([details](#how-pytorch-uses-nvidias-libraries)) |
-| Data, NLP and deep learning libraries: pandas, pyarrow, scipy, scikit-learn, statsmodels, dask, numba, PyTables/h5py, scikit-image, matplotlib, seaborn, plotly, bokeh, altair, ipywidgets, Hugging Face transformers/datasets/accelerate, nltk, timm, OpenCV, TensorBoard, any-llm, ... | PyPI, listed in [`python/requirements.txt`](python/requirements.txt): what upstream's `scipy-ml-notebook` has for these, without TensorFlow. pandas, statsmodels, bottleneck and numexpr at upstream's versions |
+| Data, NLP and deep learning libraries: pandas, pyarrow, scipy, scikit-learn, statsmodels, dask, numba, PyTables/h5py, scikit-image, matplotlib, seaborn, plotly, bokeh, altair, ipywidgets, Hugging Face transformers/datasets/accelerate, sentence-transformers, nltk, spaCy with `en_core_web_sm`, timm, OpenCV, TensorBoard, any-llm, ... | PyPI (spaCy's model from spaCy's GitHub releases), listed in [`python/requirements.txt`](python/requirements.txt): what upstream's `scipy-ml-notebook` has for these, without TensorFlow, plus spaCy, sentence-transformers and any-llm. pandas, statsmodels, bottleneck and numexpr at upstream's versions |
 | `mkvenv` | Makes venvs that reuse the image's packages ([below](#python-packages-make-a-venv-with-mkvenv)) |
 
 Like the upstream images, it runs as `jovyan` (UID 1000, group `users`) with
@@ -116,6 +116,12 @@ already has PyTorch 2.14.1, torchvision 0.29.1 and torchaudio 2.11.1, and the
 libraries in [`python/requirements.txt`](python/requirements.txt): pandas,
 scikit-learn, matplotlib, Hugging Face transformers and the rest. Widgets,
 `%matplotlib widget` and plotly figures render in JupyterLab.
+
+spaCy comes with its small English pipeline, `en_core_web_sm`. Other spaCy
+models need a venv: `python -m spacy download` installs a package, which the
+image's read-only Python refuses. Models for sentence-transformers and
+Hugging Face download into `~/.cache/huggingface`, in your home directory's
+quota; larger ones take several GB.
 
 ### Watching and profiling the GPU
 
@@ -294,9 +300,9 @@ any of them yourself to override it
   automatically enables the bundled forward-compatibility libraries when the
   host driver is older. NVIDIA's startup banner warns when the driver is too
   old.
-- **Size:** about an 8.1 GB download (compressed layers) and 16.3 GB
+- **Size:** about an 8.2 GB download (compressed layers) and 16.4 GB
   unpacked. Of the unpacked size, the NVIDIA base is 10.3 GB, PyTorch
-  2.4 GB, the data, NLP and deep learning libraries 1.6 GB, the OS packages
+  2.4 GB, the data, NLP and deep learning libraries 1.7 GB, the OS packages
   1.3 GB (the research packages about 0.5 GB of that), Jupyter 0.3 GB and
   micromamba with gh and rclone 0.17 GB. Docker's default image store keeps
   the compressed layers too, so locally the image takes about 24 GB of disk.
@@ -329,10 +335,11 @@ any of them yourself to override it
   `IPYWIDGETS_VERSION`, `JUPYTERLAB_WIDGETS_VERSION`, `IPYMPL_VERSION` and
   `PLOTLY_VERSION` in the Dockerfile, which carry JupyterLab extensions: bump
   those only to versions whose extension supports upstream's JupyterLab (the
-  smoke test fails otherwise). If the build stops because a library needs
-  another torch, Jupyter or GPU-tool version than the image's, that library
-  has outgrown the image's pins: hold it back with a pin in the list, or
-  move the pins.
+  smoke test fails otherwise). spaCy stays on the minor version of its
+  English model; the comment in the list says how to move both. If the build
+  stops because a library needs another torch, Jupyter or GPU-tool version
+  than the image's, that library has outgrown the image's pins: hold it back
+  with a pin in the list, or move the pins.
 - **micromamba, gh, rclone:** `MICROMAMBA_PKG` and `MICROMAMBA_SHA256` (the
   file name and sha256 of conda-forge's `linux-64` micromamba package; both
   are in conda-forge's

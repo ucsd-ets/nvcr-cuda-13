@@ -1,8 +1,10 @@
 # Python libraries for data work, NLP and deep learning, installed into the
 # image's Python next to Jupyter and PyTorch: what upstream's
-# scipy-ml-notebook offers for those, without TensorFlow. The default kernel
-# and every mkvenv venv start with them. pip/uv requirements format; "#"
-# starts a comment.
+# scipy-ml-notebook offers for those, without TensorFlow, plus spaCy,
+# sentence-transformers and any-llm. The default kernel and every mkvenv venv
+# start with them. uv requirements format; "#" starts a comment. (pip reads
+# it too, but because one line has a --hash, pip would want one on every
+# line.)
 #
 # Versions are the newest that fit at build time, except:
 #   * pandas, statsmodels, bottleneck and numexpr: upstream's pins
@@ -11,11 +13,13 @@
 #   * ipywidgets, ipympl and plotly, which carry JupyterLab extensions: the
 #     Dockerfile pins them (IPYWIDGETS_VERSION etc.), for the reason given
 #     at its Jupyter step.
+#   * spaCy, held to the minor version its English model is made for (see
+#     the NLP group).
 # The build fails if these would change torch, the Jupyter versions or the
 # GPU tools. Shared dependencies (numpy, fsspec, ...) may move to fit them;
 # `uv pip check` then confirms the whole environment.
 #
-# Together they add about 1.6 GB to the image unpacked and 0.5 GB to its
+# Together they add about 1.7 GB to the image unpacked and 0.6 GB to its
 # download (measured December 2026). Biggest first, unpacked:
 # scipy, scikit-learn and statsmodels (250 MB), numba with umap-learn
 # (210 MB), OpenCV (200 MB), the plotting libraries (190 MB), pyarrow
@@ -81,6 +85,16 @@ datasets
 huggingface-hub
 safetensors
 accelerate
+sentence-transformers   # its models download into ~/.cache/huggingface on first use
+# spaCy with its small English pipeline. spaCy's models aren't on PyPI: each
+# is a wheel on spaCy's GitHub releases, made for one spaCy minor version
+# (github.com/explosion/spacy-models, compatibility.json), and declares no
+# dependency on spaCy, so spaCy is pinned to that minor here. To update,
+# move both: the ~= below, and the model's URL and sha256. The model is in
+# the image because `python -m spacy download` installs a package, which
+# the image's read-only Python refuses; other models go in a venv.
+spacy~=3.8.0
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl --hash=sha256:1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
 
 # --- LLM APIs ---
 # Mozilla.ai's any-llm: one interface to OpenAI, Anthropic, Mistral, Ollama,

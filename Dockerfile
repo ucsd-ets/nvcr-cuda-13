@@ -542,10 +542,15 @@ RUN rm -rf /tmp/upstream /tmp/build && \
         numexpr, bottleneck, tables, h5py, openpyxl, xlrd, dask.dataframe, distributed, numba, Cython, \
         cloudpickle, dill, bs4, sympy, skimage, umap, datascience, matplotlib.pyplot, seaborn, plotly, \
         bokeh, altair, ipywidgets, ipympl, tqdm, nltk, transformers, tokenizers, datasets, \
-        huggingface_hub, safetensors, accelerate, any_llm, timm, tensorboard, cv2, pycocotools, einops; \
+        huggingface_hub, safetensors, accelerate, sentence_transformers, spacy, any_llm, \
+        timm, tensorboard, cv2, pycocotools, einops; \
         from torch.utils.tensorboard import SummaryWriter; \
         assert transformers.is_torch_available(), 'transformers cannot use torch'; \
-        assert hasattr(cv2, 'xfeatures2d'), 'cv2 is not the contrib build'" && \
+        assert hasattr(cv2, 'xfeatures2d'), 'cv2 is not the contrib build'; \
+        nlp = spacy.load('en_core_web_sm'); \
+        assert spacy.util.is_compatible_version(spacy.__version__, nlp.meta['spacy_version']), \
+            f'en_core_web_sm wants spaCy {nlp.meta[\"spacy_version\"]}, not {spacy.__version__}'; \
+        assert nlp('UC San Diego is in California.').ents, 'spaCy found no entities'" && \
     site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" && \
     test ! -e "${site}/nvidia" && \
     { runuser -u "${NB_USER}" -- pip install --no-index --user six 2>&1 || true; } | \
