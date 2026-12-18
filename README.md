@@ -177,7 +177,8 @@ stays on Python 3.13.
   old.
 - **Size:** about 21.6 GB unpacked, of which PyTorch is about 3.4 GB.
 - **PyTorch on GPUs** hasn't been tested yet; the build environment has no
-  GPU. Before relying on it, run a multi-GPU NCCL job on a DSMLP node.
+  GPU. Before relying on it, run the [multi-GPU check](#testing-on-gpus) on
+  a DSMLP node.
 - **SSH host keys:** `openssh-server` generates host keys at build time, so
   every container from one image shares them (same as the upstream images).
 
@@ -199,6 +200,37 @@ stays on Python 3.13.
   ```bash
   python3 -m unittest discover -s scripts
   ```
+
+### Testing on GPUs
+
+[`tests/nccl/run.sh`](tests/nccl/run.sh) checks NCCL across every GPU in a
+pod. Launch one with two or more Turing-or-newer GPUs:
+
+```bash
+launch-scipy-ml.sh -i ghcr.io/ucsd-ets/nvcr-cuda-13:<tag> -g 2 -c 8 -m 32
+```
+
+Then, in the pod:
+
+```bash
+git clone https://github.com/ucsd-ets/nvcr-cuda-13
+```
+
+```bash
+bash nvcr-cuda-13/tests/nccl/run.sh
+```
+
+It reports the GPUs, driver and topology, and stops early if the pod has fewer
+than two GPUs or GPUs older than Turing. Under `torchrun`, one process per
+GPU runs every NCCL collective PyTorch uses and checks each result, confirms
+PyTorch loaded the image's `libnccl`, and measures all_reduce and all_gather
+bandwidth. Then it builds NVIDIA's
+[nccl-tests](https://github.com/NVIDIA/nccl-tests) against the image's NCCL
+and runs `all_reduce_perf` and `all_gather_perf` as the baseline. At large
+sizes PyTorch's bus bandwidth should be close to nccl-tests'. It ends with
+PASS or FAIL and keeps everything, including NCCL's debug log, in
+`./nccl-check-<time>/`. `DRY_RUN=1` runs it without GPUs, to test the script
+itself.
 
 ### How PyTorch uses NVIDIA's libraries
 
