@@ -194,6 +194,16 @@ ADD --chmod=644 ${UPSTREAM_URL}/datascience-notebook/scripts/jupyter_server_conf
 ADD --chmod=755 ${UPSTREAM_URL}/scipy-ml-notebook/run_jupyter.sh /run_jupyter.sh
 COPY --chmod=755 scripts/start-notebook.sh /usr/local/bin/start-notebook.sh
 
+# Bash prompt: show $USER instead of the passwd name. Clusters that force a
+# run-as UID write a passwd entry named after the UID ("108"), so \u renders
+# "108@host"; ${USER:-\u} uses the USER the pod sets and falls back to \u.
+# Covers the system bashrc, the skel copied to new homes, and jovyan's home
+# (made from skel above). Fails if Ubuntu's prompt stops matching.
+RUN for rc in /etc/bash.bashrc /etc/skel/.bashrc "/home/${NB_USER}/.bashrc"; do \
+        grep -q '\\u@' "${rc}" || { echo "no \\u@ prompt in ${rc}" >&2; exit 1; }; \
+        sed -i 's/\\u@/${USER:-\\u}@/g' "${rc}"; \
+    done
+
 # Smoke test, then drop root. As jovyan: pip can't install into the image's
 # Python, and a venv from mkvenv sees every image package as installed (uv
 # accepts the image's torch offline) and imports them.
